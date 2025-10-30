@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
 """
-CLI to fetch Google Maps local places via SerpApi, with pagination until a limit.
+CLI to fetch places using the Google Places API Text Search (New) v1.
 
-- Query is provided as a positional argument.
-- Latitude, longitude, and zoom are loaded from a JSON config file.
-- A limit controls total number of results; multiple requests are made until the limit is reached or no more pages exist.
-- API key is hardcoded below; replace with your own key.
+- Query is free-text (for example, "pizza in Lisbon").
+- Latitude and longitude are loaded from config; radius provides location bias.
+- Uses POST to v1 with a response field mask and paginates via nextPageToken.
 """
 
 import argparse
 import json
+import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from google_place_review_finder.utils import (
-    fetch_page,
     default_config_path,
-    set_api_keys_config_path,
-    ensure_api_keys_loaded,
 )
+import requests
 
 
 def read_config(config_path: str) -> Tuple[float, float, int]:
@@ -27,39 +25,30 @@ def read_config(config_path: str) -> Tuple[float, float, int]:
     try:
         latitude = float(cfg["latitude"])  # type: ignore[arg-type]
         longitude = float(cfg["longitude"])  # type: ignore[arg-type]
-        zoom = int(cfg["zoom"])  # type: ignore[arg-type]
     except (KeyError, ValueError, TypeError):
-        raise SystemExit(
-            "Config must contain numeric 'latitude', 'longitude', and integer 'zoom'"
-        )
+        raise SystemExit("Config must contain numeric 'latitude', 'longitude'")
 
-    return latitude, longitude, zoom
+    return latitude, longitude
 
 
-def build_params(
-    query: str,
-    latitude: float,
-    longitude: float,
-    zoom: int,
-    hl: str = "en",
-) -> Dict[str, Any]:
-    params: Dict[str, Any] = {
-        "engine": "google_maps",
-        "type": "search",
-        "q": query,
-        "hl": hl,
-        # Format used by Google Maps: @lat,long,zoomz
-        "ll": f"@{latitude},{longitude},{zoom}z",
-    }
-    return params
+TEXT_SEARCH_ENDPOINT = "https://places.googleapis.com/v1/places:searchText"
+
+
+def _read_google_api_key(config_path: str) -> str:
+    with open(config_path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    key = cfg.get("google_maps_api_key")
+    if isinstance(key, str) and key.strip():
+        return key.strip()
+    raise SystemExit(
+        "Missing Google API key in config. Add 'google_maps_api_key' to config.json."
+    )
 
 
 def extract_unique_id(item: Dict[str, Any]) -> Optional[str]:
-    # Prefer data_id, then place_id, then provider_id; fall back to title+address
-    for key in ("data_id", "place_id", "provider_id"):
-        value = item.get(key)
-        if isinstance(value, str) and value:
-            return f"{key}:{value}"
+    place_id = item.get("place_id")
+    if isinstance(place_id, str) and place_id:
+        return f"place_id:{place_id}"
     title = item.get("title")
     address = item.get("address")
     if isinstance(title, str) and isinstance(address, str):
@@ -71,54 +60,88 @@ def collect_local_results(
     query: str,
     latitude: float,
     longitude: float,
-    zoom: int,
-    limit: int,
+    radius: int,
+    limit: int = 60,  # the api only returns 60 results maximum
     hl: str = "en",
+    config_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     if limit <= 0:
         return []
 
     results: List[Dict[str, Any]] = []
     seen_ids: Set[str] = set()
-    next_url: Optional[str] = None
+
+    api_key = _read_google_api_key(config_path or default_config_path())
+
+    next_page_token: Optional[str] = None
 
     while len(results) < limit:
-        if next_url:
-            page = fetch_page(next_url=next_url)
-        else:
-            params = build_params(
-                query=query,
-                latitude=latitude,
-                longitude=longitude,
-                zoom=zoom,
-                hl=hl,
-            )
-            page = fetch_page(params=params)
+        body: Dict[str, Any] = {
+            "textQuery": query,
+            "pageSize": 20,
+            "languageCode": hl,
+            "locationBias": {
+                "circle": {
+                    "center": {"latitude": latitude, "longitude": longitude},
+                    "radius": float(radius),
+                }
+            },
+        }
+        if next_page_token:
+            body["pageToken"] = next_page_token
 
-        local_results = page.get("local_results")
-        if isinstance(local_results, list):
-            for item in local_results:
+        headers = {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": api_key,
+            # Field mask controls returned fields and billing
+            "X-Goog-FieldMask": ",".join(
+                [
+                    "places.displayName",
+                    "places.id",
+                    "places.businessStatus",
+                    "nextPageToken",
+                ]
+            ),
+        }
+
+        response = requests.post(
+            TEXT_SEARCH_ENDPOINT, headers=headers, json=body, timeout=30
+        )
+        if response.status_code != 200:
+            print(response.text)
+        response.raise_for_status()
+        page: Dict[str, Any] = response.json()
+
+        places_list = page.get("places")
+        if isinstance(places_list, list):
+            for item in places_list:
                 if len(results) >= limit:
                     break
-                if not isinstance(item, dict):
-                    continue
-                uid = extract_unique_id(item)
+                display_name = item.get("displayName") or {}
+                title = None
+                if isinstance(display_name, dict):
+                    text_val = display_name.get("text")
+                    if isinstance(text_val, str):
+                        title = text_val
+
+                normalized: Dict[str, Any] = {
+                    "title": title,
+                    "place_id": item.get("placeId"),
+                    "business_status": item.get("businessStatus"),
+                }
+
+                uid = extract_unique_id(normalized)
                 if uid and uid in seen_ids:
                     continue
                 if uid:
                     seen_ids.add(uid)
-                results.append(item)
+                results.append(normalized)
 
-        # Pagination handling
-        pagination = page.get("serpapi_pagination")
-        next_url = None
-        if isinstance(pagination, dict):
-            nxt = pagination.get("next")
-            if isinstance(nxt, str) and nxt:
-                next_url = nxt
-
-        if not next_url:
+        next_page_token = page.get("nextPageToken")
+        if not isinstance(next_page_token, str) or not next_page_token:
             break
+        # Small delay between page fetches is safe practice
+        time.sleep(1)
 
     return results
 
@@ -126,23 +149,30 @@ def collect_local_results(
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Fetch Google Maps local places via SerpApi with pagination until limit."
+            "Fetch places using Google Places Text Search (v1) with pagination until limit."
         )
     )
     parser.add_argument(
-        "query", help="Search query, e.g. 'coffee shops' or 'freezers Texas'"
+        "query",
+        help=("Free-text place query (e.g., 'pizza in Lisbon' or 'coffee near me')."),
+    )
+    parser.add_argument(
+        "--radius",
+        required=True,
+        type=int,
+        help="Location bias radius in meters for Text Search (default: 1500)",
     )
     parser.add_argument(
         "--limit",
+        required=True,
         type=int,
-        default=20,
         help="Total number of results to return (default: 20)",
     )
     parser.add_argument(
         "--config",
         type=str,
         default=default_config_path(),
-        help="Path to JSON config file containing latitude, longitude, zoom",
+        help="Path to JSON config file containing latitude, longitude, and Google API key",
     )
     parser.add_argument(
         "--hl",
@@ -155,20 +185,20 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    # Initialize API keys using the provided config path
-    set_api_keys_config_path(args.config)
-    ensure_api_keys_loaded()
-    latitude, longitude, zoom = read_config(args.config)
+    latitude, longitude = read_config(args.config)
 
     try:
         items = collect_local_results(
             query=args.query,
             latitude=latitude,
             longitude=longitude,
-            zoom=zoom,
+            radius=args.radius,
             limit=args.limit,
             hl=args.hl,
+            config_path=args.config,
         )
+        breakpoint()
+        pass
     except Exception as exc:
         raise SystemExit(f"Error fetching results: {exc}")
 
