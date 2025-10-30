@@ -10,14 +10,14 @@ CLI to fetch Google Maps local places via SerpApi, with pagination until a limit
 
 import argparse
 import json
-import os
-import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from google_place_review_finder.utils import API_KEY, SERPAPI_ENDPOINT, fetch_page
-
-
-# API key and endpoint are imported from utils
+from google_place_review_finder.utils import (
+    fetch_page,
+    default_config_path,
+    set_api_keys_config_path,
+    ensure_api_keys_loaded,
+)
 
 
 def read_config(config_path: str) -> Tuple[float, float, int]:
@@ -50,7 +50,6 @@ def build_params(
         "hl": hl,
         # Format used by Google Maps: @lat,long,zoomz
         "ll": f"@{latitude},{longitude},{zoom}z",
-        "api_key": API_KEY,
     }
     return params
 
@@ -124,12 +123,6 @@ def collect_local_results(
     return results
 
 
-def default_config_path() -> str:
-    here = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(here)
-    return os.path.join(project_root, "config.json")
-
-
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -161,12 +154,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 
 def main() -> None:
-    if API_KEY.startswith("REPLACE_WITH_"):
-        raise SystemExit(
-            "Please set your SerpApi API key in API_KEY before running this script."
-        )
-
     args = parse_args()
+    # Initialize API keys using the provided config path
+    set_api_keys_config_path(args.config)
+    ensure_api_keys_loaded()
     latitude, longitude, zoom = read_config(args.config)
 
     try:
