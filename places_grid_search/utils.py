@@ -407,3 +407,110 @@ def save_text_search_places(
                 (text_search_id, place_key),
             )
         conn.commit()
+
+
+# --- Lookup helpers to reuse cached grid squares ---
+
+
+def find_existing_nearby_search(
+    *,
+    min_lat: float,
+    min_lon: float,
+    max_lat: float,
+    max_lon: float,
+    types: str,
+    db_path: Optional[str] = None,
+) -> Optional[int]:
+    path = db_path or default_db_path()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        cur = conn.execute(
+            """
+            SELECT id FROM nearby_searches
+            WHERE min_lat = ? AND min_lon = ? AND max_lat = ? AND max_lon = ? AND types = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (
+                float(min_lat),
+                float(min_lon),
+                float(max_lat),
+                float(max_lon),
+                str(types),
+            ),
+        )
+        row = cur.fetchone()
+        return int(row[0]) if row else None
+
+
+def find_existing_text_search(
+    *,
+    min_lat: float,
+    min_lon: float,
+    max_lat: float,
+    max_lon: float,
+    query: str,
+    db_path: Optional[str] = None,
+) -> Optional[int]:
+    path = db_path or default_db_path()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        cur = conn.execute(
+            """
+            SELECT id FROM text_searches
+            WHERE min_lat = ? AND min_lon = ? AND max_lat = ? AND max_lon = ? AND query = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (
+                float(min_lat),
+                float(min_lon),
+                float(max_lat),
+                float(max_lon),
+                str(query),
+            ),
+        )
+        row = cur.fetchone()
+        return int(row[0]) if row else None
+
+
+def _row_to_place(row: Tuple[Any, Any, Any]) -> Dict[str, Any]:
+    pid, name, types_str = row
+    types_list: Optional[List[str]] = None
+    if isinstance(types_str, str) and types_str:
+        types_list = [t for t in types_str.split(",") if t]
+    return {"place_id": pid, "name": name, "types": types_list}
+
+
+def get_places_for_nearby_search(
+    nearby_search_id: int, db_path: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    path = db_path or default_db_path()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        cur = conn.execute(
+            """
+            SELECT p.place_id, p.name, p.types
+            FROM nearby_search_places AS nsp
+            JOIN places AS p ON p.place_id = nsp.place_id
+            WHERE nsp.nearby_search_id = ?
+            """,
+            (int(nearby_search_id),),
+        )
+        return [_row_to_place(r) for r in cur.fetchall()]
+
+
+def get_places_for_text_search(
+    text_search_id: int, db_path: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    path = db_path or default_db_path()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        cur = conn.execute(
+            """
+            SELECT p.place_id, p.name, p.types
+            FROM text_search_places AS tsp
+            JOIN places AS p ON p.place_id = tsp.place_id
+            WHERE tsp.text_search_id = ?
+            """,
+            (int(text_search_id),),
+        )
+        return [_row_to_place(r) for r in cur.fetchall()]

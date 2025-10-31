@@ -37,6 +37,10 @@ from google_place_review_finder.utils import (
     log_text_search,
     save_nearby_search_places,
     save_text_search_places,
+    find_existing_nearby_search,
+    find_existing_text_search,
+    get_places_for_nearby_search,
+    get_places_for_text_search,
 )
 
 
@@ -251,6 +255,55 @@ def collect_grid_results(
     all_results: List[Dict[str, Any]] = []
     seen_ids: set = set()
     for cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon in rectangles:
+        # Check DB for an existing search of this grid cell with the same input
+        if types and types.strip():
+            existing_id = find_existing_nearby_search(
+                min_lat=cell_min_lat,
+                min_lon=cell_min_lon,
+                max_lat=cell_max_lat,
+                max_lon=cell_max_lon,
+                types=types,
+            )
+            if existing_id:
+                try:
+                    cached = get_places_for_nearby_search(existing_id)
+                    for item in cached:
+                        if not isinstance(item, dict):
+                            continue
+                        uid = item.get("place_id")
+                        if uid and uid in seen_ids:
+                            continue
+                        if uid:
+                            seen_ids.add(uid)
+                        all_results.append(item)
+                    # Skip live fetch for this rectangle
+                    continue
+                except Exception:
+                    pass
+        else:
+            existing_id = find_existing_text_search(
+                min_lat=cell_min_lat,
+                min_lon=cell_min_lon,
+                max_lat=cell_max_lat,
+                max_lon=cell_max_lon,
+                query=(query or ""),
+            )
+            if existing_id:
+                try:
+                    cached = get_places_for_text_search(existing_id)
+                    for item in cached:
+                        if not isinstance(item, dict):
+                            continue
+                        uid = item.get("place_id")
+                        if uid and uid in seen_ids:
+                            continue
+                        if uid:
+                            seen_ids.add(uid)
+                        all_results.append(item)
+                    # Skip live fetch for this rectangle
+                    continue
+                except Exception:
+                    pass
         batch = _collect_rectangle_with_subdivision(
             query=query,
             types=types,
