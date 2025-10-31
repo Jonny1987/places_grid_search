@@ -40,6 +40,12 @@ from google_place_review_finder.utils import (
 def compute_bounding_box(
     center_lat: float, center_lon: float, radius_m: int, step_deg: float = 0.002
 ) -> Tuple[float, float, float, float]:
+    """Compute a snapped bounding box around center with given radius, aligned
+    to a global lattice of size step_deg (default 0.002°).
+
+    This ensures overlapping searches with slightly different centers share
+    grid lines in their overlapping region.
+    """
     lat_m_per_deg = meters_per_degree_lat()
     lon_m_per_deg = meters_per_degree_lon_at_lat(center_lat)
     if lon_m_per_deg <= 0:
@@ -49,24 +55,21 @@ def compute_bounding_box(
     dlat = float(radius_m) / lat_m_per_deg
     dlon = float(radius_m) / lon_m_per_deg
 
-    # Initial span from radius (degrees)
-    lat_span = 2.0 * dlat
-    lon_span = 2.0 * dlon
+    # Unsnapped bounds from radius
+    raw_min_lat = center_lat - dlat
+    raw_max_lat = center_lat + dlat
+    raw_min_lon = center_lon - dlon
+    raw_max_lon = center_lon + dlon
 
-    # Enlarge spans to exact multiples of step size while keeping center fixed
+    # Snap to global step grid using floor/ceil
     if step_deg <= 0:
         step_deg = 0.002
 
-    n_lat = max(1, int(math.ceil(lat_span / step_deg)))
-    n_lon = max(1, int(math.ceil(lon_span / step_deg)))
+    min_lat = math.floor(raw_min_lat / step_deg) * step_deg
+    max_lat = math.ceil(raw_max_lat / step_deg) * step_deg
+    min_lon = math.floor(raw_min_lon / step_deg) * step_deg
+    max_lon = math.ceil(raw_max_lon / step_deg) * step_deg
 
-    half_lat = (n_lat * step_deg) / 2.0
-    half_lon = (n_lon * step_deg) / 2.0
-
-    min_lat = center_lat - half_lat
-    max_lat = center_lat + half_lat
-    min_lon = center_lon - half_lon
-    max_lon = center_lon + half_lon
     return min_lat, max_lat, min_lon, max_lon
 
 
