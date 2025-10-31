@@ -33,6 +33,7 @@ from google_place_review_finder.utils import (
     meters_per_degree_lon_at_lat,
     default_config_path,
     read_config,
+    extract_unique_id,
 )
 
 
@@ -97,6 +98,95 @@ def generate_grid_cell_rectangles(
     return rectangles
 
 
+def subdivide_rectangle(
+    min_lat: float,
+    max_lat: float,
+    min_lon: float,
+    max_lon: float,
+) -> List[Tuple[float, float, float, float]]:
+    mid_lat = (min_lat + max_lat) / 2.0
+    mid_lon = (min_lon + max_lon) / 2.0
+    return [
+        (min_lat, min_lon, mid_lat, mid_lon),  # SW
+        (min_lat, mid_lon, mid_lat, max_lon),  # SE
+        (mid_lat, min_lon, max_lat, mid_lon),  # NW
+        (mid_lat, mid_lon, max_lat, max_lon),  # NE
+    ]
+
+
+def _collect_rectangle_with_subdivision(
+    *,
+    query: Optional[str],
+    types: Optional[str],
+    rect: Tuple[float, float, float, float],
+    hl: str,
+    config_path: str,
+    depth_left: int,
+    seen_ids: set,
+) -> List[Dict[str, Any]]:
+    min_lat, min_lon, max_lat, max_lon = rect
+
+    # Base guard: avoid degenerate rectangles
+    if max_lat <= min_lat or max_lon <= min_lon:
+        return []
+
+    # Fetch for this rectangle
+    if types and types.strip():
+        results = nearby_collect(
+            types=types,
+            min_latitude=min_lat,
+            min_longitude=min_lon,
+            max_latitude=max_lat,
+            max_longitude=max_lon,
+            hl=hl,
+            config_path=config_path,
+        )
+        cap = 20
+    else:
+        results = text_collect(
+            query=(query or ""),
+            min_latitude=min_lat,
+            min_longitude=min_lon,
+            max_latitude=max_lat,
+            max_longitude=max_lon,
+            limit=60,
+            hl=hl,
+            config_path=config_path,
+        )
+        cap = 60
+
+    # If we likely hit a cap, subdivide further (if depth allows)
+    if depth_left > 0 and isinstance(results, list) and len(results) >= cap:
+        sub_rects = subdivide_rectangle(min_lat, max_lat, min_lon, max_lon)
+        aggregated: List[Dict[str, Any]] = []
+        for sr in sub_rects:
+            aggregated.extend(
+                _collect_rectangle_with_subdivision(
+                    query=query,
+                    types=types,
+                    rect=sr,
+                    hl=hl,
+                    config_path=config_path,
+                    depth_left=depth_left - 1,
+                    seen_ids=seen_ids,
+                )
+            )
+        return aggregated
+
+    # Deduplicate while returning
+    deduped: List[Dict[str, Any]] = []
+    for item in results or []:
+        if not isinstance(item, dict):
+            continue
+        uid = extract_unique_id(item)
+        if uid and uid in seen_ids:
+            continue
+        if uid:
+            seen_ids.add(uid)
+        deduped.append(item)
+    return deduped
+
+
 def collect_grid_results(
     *,
     query: Optional[str],
@@ -125,33 +215,20 @@ def collect_grid_results(
     )
 
     all_results: List[Dict[str, Any]] = []
+    seen_ids: set = set()
     for cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon in rectangles:
-        if types and types.strip():
-            batch = nearby_collect(
-                types=types,
-                min_latitude=cell_min_lat,
-                min_longitude=cell_min_lon,
-                max_latitude=cell_max_lat,
-                max_longitude=cell_max_lon,
-                hl=hl,
-                config_path=cfg_path,
-            )
-        else:
-            batch = text_collect(
-                query=(query or ""),
-                min_latitude=cell_min_lat,
-                min_longitude=cell_min_lon,
-                max_latitude=cell_max_lat,
-                max_longitude=cell_max_lon,
-                limit=60,
-                hl=hl,
-                config_path=cfg_path,
-            )
+        batch = _collect_rectangle_with_subdivision(
+            query=query,
+            types=types,
+            rect=(cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon),
+            hl=hl,
+            config_path=cfg_path,
+            depth_left=3,
+            seen_ids=seen_ids,
+        )
 
         if isinstance(batch, list):
-            for item in batch:
-                if isinstance(item, dict):
-                    all_results.append(item)
+            all_results.extend(batch)
 
     return all_results
 
