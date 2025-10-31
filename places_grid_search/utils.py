@@ -207,6 +207,28 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    # Reviews storage: reviews table and associated review_query mappings
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            place_id TEXT NOT NULL,
+            text TEXT NOT NULL,
+            FOREIGN KEY(place_id) REFERENCES places(place_id) ON DELETE CASCADE,
+            UNIQUE(place_id, text)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS review_queries (
+            review_id INTEGER NOT NULL,
+            review_query TEXT NOT NULL,
+            FOREIGN KEY(review_id) REFERENCES reviews(id) ON DELETE CASCADE,
+            UNIQUE(review_id, review_query)
+        )
+        """
+    )
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS text_searches (
@@ -496,6 +518,78 @@ def get_places_for_nearby_search(
             (int(nearby_search_id),),
         )
         return [_row_to_place(r) for r in cur.fetchall()]
+
+
+# --- Reviews: save and deduplicate by (place_id, text) ---
+
+
+def save_reviews_for_place_with_query(
+    *,
+    place_id: str,
+    review_texts: List[str],
+    review_query: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Persist reviews for a place and associate them with the given review_query.
+
+    - Ensures tables exist (including places and reviews tables)
+    - Upserts place row (name/types unknown here)
+    - Inserts each review text into reviews with UNIQUE(place_id, text)
+    - Associates each inserted/existing review with the review_query in review_queries
+    """
+    if not isinstance(place_id, str) or not place_id:
+        return
+    # Normalize and de-duplicate incoming texts
+    clean_texts: List[str] = []
+    seen: set = set()
+    for t in review_texts or []:
+        txt = t.strip()
+        if txt in seen:
+            continue
+        seen.add(txt)
+        clean_texts.append(txt)
+
+    if not clean_texts:
+        return
+
+    path = db_path or default_db_path()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        # Ensure place exists to satisfy FK constraint
+        _upsert_place(conn, place_id, None, None)
+
+        for txt in clean_texts:
+            # Try insert review; on conflict, fetch existing id
+            cur = conn.execute(
+                """
+                INSERT INTO reviews (place_id, text)
+                VALUES (?, ?)
+                ON CONFLICT(place_id, text) DO NOTHING
+                """,
+                (place_id, txt),
+            )
+            review_id: Optional[int] = None
+            if cur.lastrowid:
+                review_id = int(cur.lastrowid)
+            if review_id is None:
+                row = conn.execute(
+                    "SELECT id FROM reviews WHERE place_id = ? AND text = ?",
+                    (place_id, txt),
+                ).fetchone()
+                if row:
+                    review_id = int(row[0])
+
+            if review_id is not None:
+                # Link review to the query string idempotently
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO review_queries (review_id, review_query)
+                    VALUES (?, ?)
+                    """,
+                    (review_id, str(review_query)),
+                )
+
+        conn.commit()
 
 
 def get_places_for_text_search(
