@@ -12,19 +12,12 @@ import json
 import time
 from typing import Any, Dict, List, Optional, Set
 
-from google_place_review_finder.utils import (
-    default_config_path,
-    read_config,
-    read_google_api_key,
-    extract_unique_id,
-)
 import requests
 
 from google_place_review_finder.utils import (
     default_config_path,
     read_config,
     read_google_api_key,
-    extract_unique_id,
     rectangle_from_center_radius,
 )
 
@@ -80,6 +73,7 @@ def collect_local_results(
                     "places.displayName",
                     "places.id",
                     "places.businessStatus",
+                    "places.types",
                     "nextPageToken",
                 ]
             ),
@@ -102,19 +96,16 @@ def collect_local_results(
                 if len(results) >= limit:
                     break
                 display_name = item.get("displayName") or {}
-                title = None
-                if isinstance(display_name, dict):
-                    text_val = display_name.get("text")
-                    if isinstance(text_val, str):
-                        title = text_val
+                name = display_name.get("text")
 
                 normalized: Dict[str, Any] = {
-                    "title": title,
+                    "name": name,
                     "place_id": item.get("id"),
                     "business_status": businessStatus,
+                    "types": item.get("types"),
                 }
 
-                uid = extract_unique_id(normalized)
+                uid = normalized.get("place_id")
                 if uid and uid in seen_ids:
                     continue
                 if uid:
@@ -203,8 +194,6 @@ def main() -> None:
             hl=args.hl,
             config_path=args.config,
         )
-        breakpoint()
-        pass
     except Exception as exc:
         raise SystemExit(f"Error fetching results: {exc}")
 

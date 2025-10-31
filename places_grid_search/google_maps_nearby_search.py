@@ -18,7 +18,6 @@ from google_place_review_finder.utils import (
     default_config_path,
     read_config,
     read_google_api_key,
-    extract_unique_id,
     rectangle_from_center_radius,
 )
 
@@ -64,7 +63,7 @@ def collect_local_results(
         "X-Goog-Api-Key": api_key,
         # Field mask controls returned fields and billing (single page only)
         "X-Goog-FieldMask": (
-            "places.displayName," "places.id," "places.businessStatus"
+            "places.displayName," "places.id," "places.businessStatus," "places.types"
         ),
     }
 
@@ -81,19 +80,16 @@ def collect_local_results(
             if businessStatus != "OPERATIONAL":
                 continue
             display_name = item.get("displayName") or {}
-            title = None
-            if isinstance(display_name, dict):
-                text_val = display_name.get("text")
-                if isinstance(text_val, str):
-                    title = text_val
+            name = display_name.get("text")
 
             normalized: Dict[str, Any] = {
-                "title": title,
+                "name": name,
                 "place_id": item.get("id"),
                 "business_status": businessStatus,
+                "types": item.get("types"),
             }
 
-            uid = extract_unique_id(normalized)
+            uid = normalized.get("place_id")
             if uid and uid in seen_ids:
                 continue
             if uid:

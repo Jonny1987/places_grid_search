@@ -11,6 +11,8 @@ import threading
 import math
 import requests
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+import sqlite3
+from datetime import datetime, timezone
 
 
 SERPAPI_ENDPOINT = "https://serpapi.com/search.json"
@@ -163,21 +165,6 @@ def read_google_api_key(config_path: str) -> str:
     )
 
 
-def extract_unique_id(item: Dict[str, Any]) -> Optional[str]:
-    """Create a stable unique id from place reference data.
-
-    Prefers place_id; falls back to title+address when absent.
-    """
-    place_id = item.get("place_id")
-    if isinstance(place_id, str) and place_id:
-        return f"place_id:{place_id}"
-    title = item.get("title")
-    address = item.get("address")
-    if isinstance(title, str) and isinstance(address, str):
-        return f"fallback:{title}|{address}"
-    return None
-
-
 def rectangle_from_center_radius(
     latitude: float, longitude: float, radius_m: int
 ) -> Dict[str, Dict[str, float]]:
@@ -194,3 +181,229 @@ def rectangle_from_center_radius(
         "low": {"latitude": latitude - dlat, "longitude": longitude - dlon},
         "high": {"latitude": latitude + dlat, "longitude": longitude + dlon},
     }
+
+
+# --- SQLite logging for grid searches ---
+
+
+def default_db_path() -> str:
+    here = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(here)
+    return os.path.join(project_root, "search_log.sqlite3")
+
+
+def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS nearby_searches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            min_lat REAL NOT NULL,
+            min_lon REAL NOT NULL,
+            max_lat REAL NOT NULL,
+            max_lon REAL NOT NULL,
+            types TEXT NOT NULL,
+            fetched_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS text_searches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            min_lat REAL NOT NULL,
+            min_lon REAL NOT NULL,
+            max_lat REAL NOT NULL,
+            max_lon REAL NOT NULL,
+            query TEXT NOT NULL,
+            fetched_at TEXT NOT NULL
+        )
+        """
+    )
+    # Places storage and linking tables
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS places (
+            place_id TEXT PRIMARY KEY,
+            name TEXT,
+            types TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS nearby_search_places (
+            nearby_search_id INTEGER NOT NULL,
+            place_id TEXT NOT NULL,
+            FOREIGN KEY(nearby_search_id) REFERENCES nearby_searches(id) ON DELETE CASCADE,
+            FOREIGN KEY(place_id) REFERENCES places(place_id) ON DELETE CASCADE,
+            UNIQUE(nearby_search_id, place_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS text_search_places (
+            text_search_id INTEGER NOT NULL,
+            place_id TEXT NOT NULL,
+            FOREIGN KEY(text_search_id) REFERENCES text_searches(id) ON DELETE CASCADE,
+            FOREIGN KEY(place_id) REFERENCES places(place_id) ON DELETE CASCADE,
+            UNIQUE(text_search_id, place_id)
+        )
+        """
+    )
+
+
+def log_nearby_search(
+    *,
+    min_lat: float,
+    min_lon: float,
+    max_lat: float,
+    max_lon: float,
+    types: str,
+    db_path: Optional[str] = None,
+) -> int:
+    path = db_path or default_db_path()
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        cur = conn.execute(
+            """
+            INSERT INTO nearby_searches (min_lat, min_lon, max_lat, max_lon, types, fetched_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                float(min_lat),
+                float(min_lon),
+                float(max_lat),
+                float(max_lon),
+                str(types),
+                fetched_at,
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def log_text_search(
+    *,
+    min_lat: float,
+    min_lon: float,
+    max_lat: float,
+    max_lon: float,
+    query: str,
+    db_path: Optional[str] = None,
+) -> int:
+    path = db_path or default_db_path()
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        cur = conn.execute(
+            """
+            INSERT INTO text_searches (min_lat, min_lon, max_lat, max_lon, query, fetched_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                float(min_lat),
+                float(min_lon),
+                float(max_lat),
+                float(max_lon),
+                str(query),
+                fetched_at,
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def _upsert_place(
+    conn: sqlite3.Connection,
+    place_id: str,
+    name: Optional[str],
+    types: Optional[List[str]],
+) -> str:
+    name_val = name or None
+    types_str = None
+    if isinstance(types, list):
+        # store as comma-separated string preserving order
+        types_str = ",".join([str(t) for t in types if isinstance(t, str)]) or None
+
+    # Try insert, on conflict update name/types
+    cur = conn.execute(
+        """
+        INSERT INTO places (place_id, name, types)
+        VALUES (?, ?, ?)
+        ON CONFLICT(place_id) DO UPDATE SET
+            name=excluded.name,
+            types=excluded.types
+        """,
+        (place_id, name_val, types_str),
+    )
+    # Always return the textual primary key
+    return place_id
+
+
+def save_nearby_search_places(
+    *,
+    nearby_search_id: int,
+    places: List[Dict[str, Any]],
+    db_path: Optional[str] = None,
+) -> None:
+    path = db_path or default_db_path()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        for item in places or []:
+            if not isinstance(item, dict):
+                continue
+            pid = item.get("place_id") or item.get("placeId")
+            if not isinstance(pid, str) or not pid:
+                continue
+            name = item.get("name")
+            types_list: Optional[List[str]] = None
+            raw_types = item.get("types")
+            if isinstance(raw_types, list):
+                types_list = [t for t in raw_types if isinstance(t, str)]
+            place_key = _upsert_place(
+                conn, pid, name if isinstance(name, str) else None, types_list
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO nearby_search_places (nearby_search_id, place_id)
+                VALUES (?, ?)
+                """,
+                (nearby_search_id, place_key),
+            )
+        conn.commit()
+
+
+def save_text_search_places(
+    *,
+    text_search_id: int,
+    places: List[Dict[str, Any]],
+    db_path: Optional[str] = None,
+) -> None:
+    path = db_path or default_db_path()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+        for item in places or []:
+            if not isinstance(item, dict):
+                continue
+            pid = item.get("place_id") or item.get("placeId")
+            if not isinstance(pid, str) or not pid:
+                continue
+            name = item.get("name")
+            types_list: Optional[List[str]] = None
+            raw_types = item.get("types")
+            if isinstance(raw_types, list):
+                types_list = [t for t in raw_types if isinstance(t, str)]
+            place_key = _upsert_place(
+                conn, pid, name if isinstance(name, str) else None, types_list
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO text_search_places (text_search_id, place_id)
+                VALUES (?, ?)
+                """,
+                (text_search_id, place_key),
+            )
+        conn.commit()
