@@ -248,6 +248,8 @@ def collect_grid_results(
 
     all_results: List[Dict[str, Any]] = []
     seen_ids: set = set()
+    total_rects = len(rectangles)
+    progress = tqdm(total=total_rects, desc="Searching grid square", unit="rect")
     for cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon in rectangles:
         # Check DB for an existing search of this grid cell with the same input
         if types and types.strip():
@@ -270,6 +272,8 @@ def collect_grid_results(
                         seen_ids.add(uid)
                     all_results.append(item)
                 # Skip live fetch for this rectangle
+                progress.set_postfix_str(f"places={len(all_results)}")
+                progress.update(1)
                 continue
         else:
             existing_id = find_existing_text_search(
@@ -291,6 +295,8 @@ def collect_grid_results(
                         seen_ids.add(uid)
                     all_results.append(item)
                 # Skip live fetch for this rectangle
+                progress.set_postfix_str(f"places={len(all_results)}")
+                progress.update(1)
                 continue
         batch = _collect_rectangle_with_subdivision(
             query=query,
@@ -304,7 +310,9 @@ def collect_grid_results(
 
         if isinstance(batch, list):
             all_results.extend(batch)
-
+        progress.set_postfix_str(f"places={len(all_results)}")
+        progress.update(1)
+    progress.close()
     return all_results
 
 
