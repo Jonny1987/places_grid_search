@@ -183,6 +183,9 @@ def rectangle_from_center_radius(
     }
 
 
+# moved to google_maps_nearby_search.py
+
+
 # --- SQLite logging for grid searches ---
 
 

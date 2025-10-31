@@ -8,6 +8,7 @@ CLI to fetch places using the Google Places API Nearby Search (New) v1.
 """
 
 import argparse
+import math
 import json
 
 from typing import Any, Dict, List, Optional, Set
@@ -19,9 +20,45 @@ from google_place_review_finder.utils import (
     read_config,
     read_google_api_key,
     rectangle_from_center_radius,
+    meters_per_degree_lat,
+    meters_per_degree_lon_at_lat,
 )
 
 NEARBY_ENDPOINT = "https://places.googleapis.com/v1/places:searchNearby"
+
+
+def circle_from_rectangle(
+    min_latitude: float,
+    min_longitude: float,
+    max_latitude: float,
+    max_longitude: float,
+) -> Dict[str, Any]:
+    """Convert an axis-aligned rectangle to a circle for Places API v1.
+
+    The circle is centered at the rectangle's center; the radius is the
+    distance (meters) from center to the far corner, computed using
+    meters-per-degree approximations at the center latitude.
+    """
+    center_lat = (float(min_latitude) + float(max_latitude)) / 2.0
+    center_lon = (float(min_longitude) + float(max_longitude)) / 2.0
+
+    lat_m_per_deg = meters_per_degree_lat()
+    lon_m_per_deg = meters_per_degree_lon_at_lat(center_lat)
+    if lon_m_per_deg <= 0:
+        lon_m_per_deg = 1e-6
+
+    dlat_deg = abs(float(max_latitude) - center_lat)
+    dlon_deg = abs(float(max_longitude) - center_lon)
+
+    dlat_m = dlat_deg * lat_m_per_deg
+    dlon_m = dlon_deg * lon_m_per_deg
+
+    radius_m = int(math.ceil(math.hypot(dlat_m, dlon_m)))
+
+    return {
+        "center": {"latitude": center_lat, "longitude": center_lon},
+        "radius": radius_m,
+    }
 
 
 def collect_local_results(
@@ -43,18 +80,18 @@ def collect_local_results(
     if not included_types:
         raise SystemExit("Nearby Search (v1) requires place types. Provide --types.")
 
-    rectangle: Dict[str, Dict[str, float]] = {
-        "low": {"latitude": float(min_latitude), "longitude": float(min_longitude)},
-        "high": {"latitude": float(max_latitude), "longitude": float(max_longitude)},
-    }
+    circle: Dict[str, Any] = circle_from_rectangle(
+        float(min_latitude),
+        float(min_longitude),
+        float(max_latitude),
+        float(max_longitude),
+    )
 
     body: Dict[str, Any] = {
         "includedTypes": included_types,
         "maxResultCount": 20,
         "languageCode": hl,
-        "locationRestriction": {
-            "rectangle": rectangle,
-        },
+        "locationRestriction": {"circle": circle},
         "rankPreference": "POPULARITY",
     }
 
