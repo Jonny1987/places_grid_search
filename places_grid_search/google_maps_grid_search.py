@@ -152,19 +152,16 @@ def _collect_rectangle_with_subdivision(
             config_path=config_path,
         )
         # Log rectangle fetch for Nearby
-        try:
-            nearby_id = log_nearby_search(
-                min_lat=min_lat,
-                min_lon=min_lon,
-                max_lat=max_lat,
-                max_lon=max_lon,
-                types=types,
-            )
-            # Persist batch places and link to this nearby_search row
-            if isinstance(results, list):
-                save_nearby_search_places(nearby_search_id=nearby_id, places=results)
-        except Exception:
-            pass
+        nearby_id = log_nearby_search(
+            min_lat=min_lat,
+            min_lon=min_lon,
+            max_lat=max_lat,
+            max_lon=max_lon,
+            types=types,
+        )
+        # Persist batch places and link to this nearby_search row
+        if isinstance(results, list):
+            save_nearby_search_places(nearby_search_id=nearby_id, places=results)
         cap = 20
     else:
         results = text_collect(
@@ -178,19 +175,16 @@ def _collect_rectangle_with_subdivision(
             config_path=config_path,
         )
         # Log rectangle fetch for Text
-        try:
-            text_id = log_text_search(
-                min_lat=min_lat,
-                min_lon=min_lon,
-                max_lat=max_lat,
-                max_lon=max_lon,
-                query=(query or ""),
-            )
-            # Persist batch places and link to this text_search row
-            if isinstance(results, list):
-                save_text_search_places(text_search_id=text_id, places=results)
-        except Exception:
-            pass
+        text_id = log_text_search(
+            min_lat=min_lat,
+            min_lon=min_lon,
+            max_lat=max_lat,
+            max_lon=max_lon,
+            query=(query or ""),
+        )
+        # Persist batch places and link to this text_search row
+        if isinstance(results, list):
+            save_text_search_places(text_search_id=text_id, places=results)
         cap = 60
 
     # If we likely hit a cap, subdivide further (if depth allows)
@@ -265,21 +259,18 @@ def collect_grid_results(
                 types=types,
             )
             if existing_id:
-                try:
-                    cached = get_places_for_nearby_search(existing_id)
-                    for item in cached:
-                        if not isinstance(item, dict):
-                            continue
-                        uid = item.get("place_id")
-                        if uid and uid in seen_ids:
-                            continue
-                        if uid:
-                            seen_ids.add(uid)
-                        all_results.append(item)
-                    # Skip live fetch for this rectangle
-                    continue
-                except Exception:
-                    pass
+                cached = get_places_for_nearby_search(existing_id)
+                for item in cached:
+                    if not isinstance(item, dict):
+                        continue
+                    uid = item.get("place_id")
+                    if uid and uid in seen_ids:
+                        continue
+                    if uid:
+                        seen_ids.add(uid)
+                    all_results.append(item)
+                # Skip live fetch for this rectangle
+                continue
         else:
             existing_id = find_existing_text_search(
                 min_lat=cell_min_lat,
@@ -289,21 +280,18 @@ def collect_grid_results(
                 query=(query or ""),
             )
             if existing_id:
-                try:
-                    cached = get_places_for_text_search(existing_id)
-                    for item in cached:
-                        if not isinstance(item, dict):
-                            continue
-                        uid = item.get("place_id")
-                        if uid and uid in seen_ids:
-                            continue
-                        if uid:
-                            seen_ids.add(uid)
-                        all_results.append(item)
-                    # Skip live fetch for this rectangle
-                    continue
-                except Exception:
-                    pass
+                cached = get_places_for_text_search(existing_id)
+                for item in cached:
+                    if not isinstance(item, dict):
+                        continue
+                    uid = item.get("place_id")
+                    if uid and uid in seen_ids:
+                        continue
+                    if uid:
+                        seen_ids.add(uid)
+                    all_results.append(item)
+                # Skip live fetch for this rectangle
+                continue
         batch = _collect_rectangle_with_subdivision(
             query=query,
             types=types,
