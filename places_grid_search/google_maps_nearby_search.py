@@ -9,7 +9,6 @@ CLI to fetch places using the Google Places API Nearby Search (New) v1.
 
 import argparse
 import json
-import os
 
 from typing import Any, Dict, List, Optional, Set
 
@@ -20,6 +19,7 @@ from google_place_review_finder.utils import (
     read_config,
     read_google_api_key,
     extract_unique_id,
+    rectangle_from_center_radius,
 )
 
 NEARBY_ENDPOINT = "https://places.googleapis.com/v1/places:searchNearby"
@@ -27,9 +27,10 @@ NEARBY_ENDPOINT = "https://places.googleapis.com/v1/places:searchNearby"
 
 def collect_local_results(
     types: str,
-    latitude: float,
-    longitude: float,
-    radius: int,
+    min_latitude: float,
+    min_longitude: float,
+    max_latitude: float,
+    max_longitude: float,
     hl: str = "en",
     config_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
@@ -43,15 +44,17 @@ def collect_local_results(
     if not included_types:
         raise SystemExit("Nearby Search (v1) requires place types. Provide --types.")
 
+    rectangle: Dict[str, Dict[str, float]] = {
+        "low": {"latitude": float(min_latitude), "longitude": float(min_longitude)},
+        "high": {"latitude": float(max_latitude), "longitude": float(max_longitude)},
+    }
+
     body: Dict[str, Any] = {
         "includedTypes": included_types,
         "maxResultCount": 20,
         "languageCode": hl,
         "locationRestriction": {
-            "circle": {
-                "center": {"latitude": latitude, "longitude": longitude},
-                "radius": float(radius),
-            }
+            "rectangle": rectangle,
         },
         "rankPreference": "POPULARITY",
     }
@@ -97,10 +100,24 @@ def collect_local_results(
     return results
 
 
-def default_config_path() -> str:
-    here = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(here)
-    return os.path.join(project_root, "config.json")
+def collect_local_results_from_center_radius(
+    types: str,
+    latitude: float,
+    longitude: float,
+    radius: int,
+    hl: str = "en",
+    config_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    rect = rectangle_from_center_radius(latitude, longitude, radius)
+    return collect_local_results(
+        types=types,
+        min_latitude=rect["low"]["latitude"],
+        min_longitude=rect["low"]["longitude"],
+        max_latitude=rect["high"]["latitude"],
+        max_longitude=rect["high"]["longitude"],
+        hl=hl,
+        config_path=config_path,
+    )
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -141,7 +158,7 @@ def main() -> None:
     latitude, longitude = read_config(args.config)
 
     try:
-        items = collect_local_results(
+        items = collect_local_results_from_center_radius(
             types=args.types,
             latitude=latitude,
             longitude=longitude,

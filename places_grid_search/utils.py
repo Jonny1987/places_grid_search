@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import json
 import os
 import threading
+import math
 import requests
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 
@@ -123,7 +124,17 @@ def fetch_page(
     raise RuntimeError("All API keys exhausted due to HTTP 429 responses.")
 
 
-def read_config(config_path: str) -> Tuple[float, float, int]:
+def meters_per_degree_lat() -> float:
+    """Average meters per degree latitude; good global approximation."""
+    return 111_320.0
+
+
+def meters_per_degree_lon_at_lat(latitude_deg: float) -> float:
+    """Meters per degree longitude varies with latitude."""
+    return 111_320.0 * math.cos(math.radians(latitude_deg))
+
+
+def read_config(config_path: str) -> Tuple[float, float]:
     """Read latitude and longitude from JSON config.
 
     Expected keys: 'latitude', 'longitude'. Returns (lat, lon) as floats.
@@ -165,3 +176,21 @@ def extract_unique_id(item: Dict[str, Any]) -> Optional[str]:
     if isinstance(title, str) and isinstance(address, str):
         return f"fallback:{title}|{address}"
     return None
+
+
+def rectangle_from_center_radius(
+    latitude: float, longitude: float, radius_m: int
+) -> Dict[str, Dict[str, float]]:
+    """Build a rectangle bounds dict accepted by Places API v1 from center+radius."""
+    lat_m_per_deg = meters_per_degree_lat()
+    lon_m_per_deg = meters_per_degree_lon_at_lat(latitude)
+    if lon_m_per_deg <= 0:
+        lon_m_per_deg = 1e-6
+
+    dlat = float(radius_m) / lat_m_per_deg
+    dlon = float(radius_m) / lon_m_per_deg
+
+    return {
+        "low": {"latitude": latitude - dlat, "longitude": longitude - dlon},
+        "high": {"latitude": latitude + dlat, "longitude": longitude + dlon},
+    }

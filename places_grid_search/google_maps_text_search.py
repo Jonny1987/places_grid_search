@@ -20,15 +20,24 @@ from google_place_review_finder.utils import (
 )
 import requests
 
+from google_place_review_finder.utils import (
+    default_config_path,
+    read_config,
+    read_google_api_key,
+    extract_unique_id,
+    rectangle_from_center_radius,
+)
+
 
 TEXT_SEARCH_ENDPOINT = "https://places.googleapis.com/v1/places:searchText"
 
 
 def collect_local_results(
     query: str,
-    latitude: float,
-    longitude: float,
-    radius: int,
+    min_latitude: float,
+    min_longitude: float,
+    max_latitude: float,
+    max_longitude: float,
     limit: int = 60,  # the api only returns 60 results maximum
     hl: str = "en",
     config_path: Optional[str] = None,
@@ -44,15 +53,19 @@ def collect_local_results(
     next_page_token: Optional[str] = None
 
     while len(results) < limit:
+        rectangle: Dict[str, Dict[str, float]] = {
+            "low": {"latitude": float(min_latitude), "longitude": float(min_longitude)},
+            "high": {
+                "latitude": float(max_latitude),
+                "longitude": float(max_longitude),
+            },
+        }
         body: Dict[str, Any] = {
             "textQuery": query,
             "pageSize": 20,
             "languageCode": hl,
-            "locationBias": {
-                "circle": {
-                    "center": {"latitude": latitude, "longitude": longitude},
-                    "radius": float(radius),
-                }
+            "locationRestriction": {
+                "rectangle": rectangle,
             },
         }
         if next_page_token:
@@ -114,6 +127,28 @@ def collect_local_results(
     return results
 
 
+def collect_local_results_from_center_radius(
+    query: str,
+    latitude: float,
+    longitude: float,
+    radius: int,
+    limit: int = 60,
+    hl: str = "en",
+    config_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    rect = rectangle_from_center_radius(latitude, longitude, radius)
+    return collect_local_results(
+        query=query,
+        min_latitude=rect["low"]["latitude"],
+        min_longitude=rect["low"]["longitude"],
+        max_latitude=rect["high"]["latitude"],
+        max_longitude=rect["high"]["longitude"],
+        limit=limit,
+        hl=hl,
+        config_path=config_path,
+    )
+
+
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -156,7 +191,7 @@ def main() -> None:
     latitude, longitude = read_config(args.config)
 
     try:
-        items = collect_local_results(
+        items = collect_local_results_from_center_radius(
             query=args.query,
             latitude=latitude,
             longitude=longitude,
