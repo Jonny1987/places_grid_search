@@ -77,6 +77,9 @@ def collect_local_results(
     places_list = page.get("places")
     if isinstance(places_list, list):
         for item in places_list:
+            businessStatus = item.get("businessStatus")
+            if businessStatus != "OPERATIONAL":
+                continue
             display_name = item.get("displayName") or {}
             title = None
             if isinstance(display_name, dict):
@@ -87,7 +90,7 @@ def collect_local_results(
             normalized: Dict[str, Any] = {
                 "title": title,
                 "place_id": item.get("id"),
-                "business_status": item.get("businessStatus"),
+                "business_status": businessStatus,
             }
 
             uid = extract_unique_id(normalized)
