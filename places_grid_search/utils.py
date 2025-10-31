@@ -118,7 +118,12 @@ def fetch_page(
 
         response.raise_for_status()
         data: Dict[str, Any] = response.json()
-        if "error" in data:
+        if (
+            "search_information" in data
+            and data["search_information"].get("reviews_results_state") == "Fully empty"
+        ):
+            is_empty = True
+        if "error" in data and not is_empty:
             # SerpApi errors are returned as JSON with an 'error' key
             raise RuntimeError(str(data["error"]))
         return data
