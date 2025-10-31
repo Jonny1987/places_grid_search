@@ -348,9 +348,7 @@ def save_nearby_search_places(
             raw_types = item.get("types")
             if isinstance(raw_types, list):
                 types_list = [t for t in raw_types if isinstance(t, str)]
-            place_key = _upsert_place(
-                conn, pid, name if isinstance(name, str) else None, types_list
-            )
+            place_key = _upsert_place(conn, pid, name, types_list)
             conn.execute(
                 """
                 INSERT OR IGNORE INTO nearby_search_places (nearby_search_id, place_id)
@@ -381,9 +379,7 @@ def save_text_search_places(
             raw_types = item.get("types")
             if isinstance(raw_types, list):
                 types_list = [t for t in raw_types if isinstance(t, str)]
-            place_key = _upsert_place(
-                conn, pid, name if isinstance(name, str) else None, types_list
-            )
+            place_key = _upsert_place(conn, pid, name, types_list)
             conn.execute(
                 """
                 INSERT OR IGNORE INTO text_search_places (text_search_id, place_id)
@@ -518,8 +514,6 @@ def save_reviews_for_place_with_query(
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
         _ensure_search_log_tables(conn)
-        # Ensure place exists to satisfy FK constraint
-        _upsert_place(conn, place_id, None, None)
 
         for txt in clean_texts:
             # Try insert review; on conflict, fetch existing id
