@@ -10,50 +10,18 @@ CLI to fetch places using the Google Places API Text Search (New) v1.
 import argparse
 import json
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
 from google_place_review_finder.utils import (
     default_config_path,
+    read_config,
+    read_google_api_key,
+    extract_unique_id,
 )
 import requests
 
 
-def read_config(config_path: str) -> Tuple[float, float, int]:
-    with open(config_path, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
-
-    try:
-        latitude = float(cfg["latitude"])  # type: ignore[arg-type]
-        longitude = float(cfg["longitude"])  # type: ignore[arg-type]
-    except (KeyError, ValueError, TypeError):
-        raise SystemExit("Config must contain numeric 'latitude', 'longitude'")
-
-    return latitude, longitude
-
-
 TEXT_SEARCH_ENDPOINT = "https://places.googleapis.com/v1/places:searchText"
-
-
-def _read_google_api_key(config_path: str) -> str:
-    with open(config_path, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
-    key = cfg.get("google_maps_api_key")
-    if isinstance(key, str) and key.strip():
-        return key.strip()
-    raise SystemExit(
-        "Missing Google API key in config. Add 'google_maps_api_key' to config.json."
-    )
-
-
-def extract_unique_id(item: Dict[str, Any]) -> Optional[str]:
-    place_id = item.get("place_id")
-    if isinstance(place_id, str) and place_id:
-        return f"place_id:{place_id}"
-    title = item.get("title")
-    address = item.get("address")
-    if isinstance(title, str) and isinstance(address, str):
-        return f"fallback:{title}|{address}"
-    return None
 
 
 def collect_local_results(
@@ -71,7 +39,7 @@ def collect_local_results(
     results: List[Dict[str, Any]] = []
     seen_ids: Set[str] = set()
 
-    api_key = _read_google_api_key(config_path or default_config_path())
+    api_key = read_google_api_key(config_path or default_config_path())
 
     next_page_token: Optional[str] = None
 
@@ -126,7 +94,7 @@ def collect_local_results(
 
                 normalized: Dict[str, Any] = {
                     "title": title,
-                    "place_id": item.get("placeId"),
+                    "place_id": item.get("id"),
                     "business_status": item.get("businessStatus"),
                 }
 

@@ -3,7 +3,7 @@
 Shared utilities for SerpApi requests with API key rotation on HTTP 429.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import json
 import os
@@ -121,3 +121,47 @@ def fetch_page(
         return data
 
     raise RuntimeError("All API keys exhausted due to HTTP 429 responses.")
+
+
+def read_config(config_path: str) -> Tuple[float, float, int]:
+    """Read latitude and longitude from JSON config.
+
+    Expected keys: 'latitude', 'longitude'. Returns (lat, lon) as floats.
+    """
+    with open(config_path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+
+    try:
+        latitude = float(cfg["latitude"])  # type: ignore[arg-type]
+        longitude = float(cfg["longitude"])  # type: ignore[arg-type]
+    except (KeyError, ValueError, TypeError):
+        raise SystemExit("Config must contain numeric 'latitude', 'longitude'")
+
+    return latitude, longitude
+
+
+def read_google_api_key(config_path: str) -> str:
+    """Read Google Maps API key from config under 'google_maps_api_key'."""
+    with open(config_path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    key = cfg.get("google_maps_api_key")
+    if isinstance(key, str) and key.strip():
+        return key.strip()
+    raise SystemExit(
+        "Missing Google API key in config. Add 'google_maps_api_key' to config.json."
+    )
+
+
+def extract_unique_id(item: Dict[str, Any]) -> Optional[str]:
+    """Create a stable unique id from place reference data.
+
+    Prefers place_id; falls back to title+address when absent.
+    """
+    place_id = item.get("place_id")
+    if isinstance(place_id, str) and place_id:
+        return f"place_id:{place_id}"
+    title = item.get("title")
+    address = item.get("address")
+    if isinstance(title, str) and isinstance(address, str):
+        return f"fallback:{title}|{address}"
+    return None
