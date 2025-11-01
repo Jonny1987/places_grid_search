@@ -270,6 +270,7 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS reviews (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             place_id TEXT NOT NULL,
+            date DATETIME,
             text TEXT NOT NULL,
             FOREIGN KEY(place_id) REFERENCES places(place_id) ON DELETE CASCADE,
             UNIQUE(place_id, text)
@@ -563,7 +564,7 @@ def get_places_for_nearby_search(
 def save_reviews_for_place_with_query(
     *,
     place_id: str,
-    review_texts: List[str],
+    reviews: List[Dict[str, Any]],
     review_query: str,
     db_path: Optional[str] = None,
 ) -> None:
@@ -573,35 +574,57 @@ def save_reviews_for_place_with_query(
     - Upserts place row (name/types unknown here)
     - Inserts each review text into reviews with UNIQUE(place_id, text)
     - Associates each inserted/existing review with the review_query in review_queries
+    - Extracts 'extracted_snippet'['translated'] or 'extracted_snippet'['original'] for review text
+    - Extracts 'iso_date_of_last_edit' for review date
     """
     if not isinstance(place_id, str) or not place_id:
         return
-    # Normalize and de-duplicate incoming texts
-    clean_texts: List[str] = []
+
+    # Extract and normalize review data
+    review_data: List[Tuple[str, Optional[str]]] = []
     seen: set = set()
-    for t in review_texts or []:
-        txt = t.strip()
-        if txt in seen:
+
+    for review in reviews or []:
+        if not isinstance(review, dict):
+            continue
+
+        # Extract text from 'extracted_snippet' key
+        # Prefer "translated" if available, otherwise use "original"
+        extracted_snippet = review.get("extracted_snippet")
+        txt = None
+        if isinstance(extracted_snippet, dict):
+            txt = extracted_snippet.get("translated") or extracted_snippet.get(
+                "original"
+            )
+        txt = txt.strip()
+
+        # Skip duplicates based on text
+        if not txt or txt in seen:
             continue
         seen.add(txt)
-        clean_texts.append(txt)
 
-    if not clean_texts:
+        # Extract date from 'iso_date_of_last_edit' key
+        date_val = review.get("iso_date_of_last_edit")
+        date_val = date_val.strip()
+
+        review_data.append((txt, date_val))
+
+    if not review_data:
         return
 
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
         _ensure_search_log_tables(conn)
 
-        for txt in clean_texts:
-            # Try insert review; on conflict, fetch existing id
+        for txt, date_val in review_data:
+            # Try insert review; on conflict, do nothing
             cur = conn.execute(
                 """
-                INSERT INTO reviews (place_id, text)
-                VALUES (?, ?)
+                INSERT INTO reviews (place_id, text, date)
+                VALUES (?, ?, ?)
                 ON CONFLICT(place_id, text) DO NOTHING
                 """,
-                (place_id, txt),
+                (place_id, txt, date_val),
             )
             review_id: Optional[int] = None
             if cur.lastrowid:
