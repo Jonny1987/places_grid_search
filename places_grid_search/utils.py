@@ -13,6 +13,8 @@ import math
 import sqlite3
 from datetime import datetime, timezone, timedelta
 
+from google_place_review_finder.models import ReviewData
+
 
 SERPAPI_ENDPOINT = "https://serpapi.com/search.json"
 
@@ -237,9 +239,6 @@ def rectangle_from_center_radius(
     }
 
 
-# moved to google_maps_nearby_search.py
-
-
 # --- SQLite logging for grid searches ---
 
 
@@ -279,11 +278,23 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
     )
     conn.execute(
         """
-        CREATE TABLE IF NOT EXISTS review_queries (
-            review_id INTEGER NOT NULL,
+        CREATE TABLE IF NOT EXISTS place_review_query (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            place_id TEXT NOT NULL,
             review_query TEXT NOT NULL,
+            FOREIGN KEY(place_id) REFERENCES places(place_id) ON DELETE CASCADE,
+            UNIQUE(place_id, review_query)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS place_review_query_review (
+            place_review_query_id INTEGER NOT NULL,
+            review_id INTEGER NOT NULL,
+            FOREIGN KEY(place_review_query_id) REFERENCES place_review_query(id) ON DELETE CASCADE,
             FOREIGN KEY(review_id) REFERENCES reviews(id) ON DELETE CASCADE,
-            UNIQUE(review_id, review_query)
+            UNIQUE(place_review_query_id, review_id)
         )
         """
     )
@@ -564,16 +575,17 @@ def get_places_for_nearby_search(
 def save_reviews_for_place_with_query(
     *,
     place_id: str,
-    reviews: List[Dict[str, Any]],
+    reviews: List[ReviewData],
     review_query: str,
     db_path: Optional[str] = None,
 ) -> None:
-    """Persist reviews for a place and associate them with the given review_query.
+    """Persist reviews for a place and link them to the review query.
 
+    - Assumes place_review_query entry already exists (created by save_place_review_query)
     - Ensures tables exist (including places and reviews tables)
     - Upserts place row (name/types unknown here)
     - Inserts each review text into reviews with UNIQUE(place_id, text)
-    - Associates each inserted/existing review with the review_query in review_queries
+    - Links each review to the place_review_query in place_review_query_review
     - Extracts 'extracted_snippet'['translated'] or 'extracted_snippet'['original'] for review text
     - Extracts 'iso_date_of_last_edit' for review date
     """
@@ -585,18 +597,9 @@ def save_reviews_for_place_with_query(
     seen: set = set()
 
     for review in reviews or []:
-        if not isinstance(review, dict):
-            continue
-
         # Extract text from 'extracted_snippet' key
         # Prefer "translated" if available, otherwise use "original"
-        extracted_snippet = review.get("extracted_snippet")
-        txt = None
-        if isinstance(extracted_snippet, dict):
-            txt = extracted_snippet.get("translated") or extracted_snippet.get(
-                "original"
-            )
-        txt = txt.strip()
+        txt = review.text
 
         # Skip duplicates based on text
         if not txt or txt in seen:
@@ -604,7 +607,7 @@ def save_reviews_for_place_with_query(
         seen.add(txt)
 
         # Extract date from 'iso_date_of_last_edit' key
-        date_val = review.get("iso_date_of_last_edit")
+        date_val = review.date
         date_val = date_val.strip()
 
         review_data.append((txt, date_val))
@@ -616,6 +619,22 @@ def save_reviews_for_place_with_query(
     with sqlite3.connect(path) as conn:
         _ensure_search_log_tables(conn)
 
+        # Get the place_review_query_id (should already exist)
+        row = conn.execute(
+            """
+            SELECT id FROM place_review_query
+            WHERE place_id = ? AND review_query = ?
+            """,
+            (place_id, str(review_query)),
+        ).fetchone()
+
+        if not row:
+            # place_review_query doesn't exist - should have been created earlier
+            return
+
+        place_review_query_id = int(row[0])
+
+        # Save reviews and link them to the place_review_query
         for txt, date_val in review_data:
             # Try insert review; on conflict, do nothing
             cur = conn.execute(
@@ -626,28 +645,95 @@ def save_reviews_for_place_with_query(
                 """,
                 (place_id, txt, date_val),
             )
-            review_id: Optional[int] = None
+
+            # Get the review_id (either newly inserted or existing)
+            review_id = None
             if cur.lastrowid:
                 review_id = int(cur.lastrowid)
-            if review_id is None:
+            else:
+                # Review already existed, get its ID
                 row = conn.execute(
-                    "SELECT id FROM reviews WHERE place_id = ? AND text = ?",
+                    """
+                    SELECT id FROM reviews
+                    WHERE place_id = ? AND text = ?
+                    """,
                     (place_id, txt),
                 ).fetchone()
                 if row:
                     review_id = int(row[0])
 
+            # Link review to the place_review_query
             if review_id is not None:
-                # Link review to the query string idempotently
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO review_queries (review_id, review_query)
+                    INSERT OR IGNORE INTO place_review_query_review (place_review_query_id, review_id)
                     VALUES (?, ?)
                     """,
-                    (review_id, str(review_query)),
+                    (place_review_query_id, review_id),
                 )
 
         conn.commit()
+
+
+def save_place_review_query(
+    *,
+    place_id: str,
+    review_query: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Create a place_review_query entry for a place and review query.
+
+    - Creates the place_review_query entry idempotently (won't duplicate existing entries)
+    - This function only creates the query entry; reviews must be linked separately
+
+    Args:
+        place_id: The place ID
+        review_query: The review query string
+    """
+    if not isinstance(place_id, str) or not place_id:
+        return
+
+    path = db_path or default_db_path()
+    with sqlite3.connect(path) as conn:
+        _ensure_search_log_tables(conn)
+
+        # Get or create the place_review_query entry
+        conn.execute(
+            """
+            INSERT INTO place_review_query (place_id, review_query)
+            VALUES (?, ?)
+            ON CONFLICT(place_id, review_query) DO NOTHING
+            """,
+            (place_id, str(review_query)),
+        )
+
+        conn.commit()
+
+
+def get_place_ids_with_review_query(
+    review_query: str,
+    db_path: Optional[str] = None,
+) -> set[str]:
+    """Get all place_ids that have been queried with a specific review_query.
+
+    Returns a set of place_ids that have reviews for the given review_query.
+    """
+    path = db_path or default_db_path()
+    try:
+        with sqlite3.connect(path) as conn:
+            _ensure_search_log_tables(conn)
+            cur = conn.execute(
+                """
+                SELECT DISTINCT prq.place_id
+                FROM place_review_query AS prq
+                WHERE prq.review_query = ?
+                """,
+                (review_query,),
+            )
+            rows = cur.fetchall()
+            return {row[0] for row in rows if row[0]}
+    except Exception:
+        return set()
 
 
 def get_places_for_text_search(
