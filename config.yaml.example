@@ -1,0 +1,19 @@
+# Configuration file for Google Place Review Finder
+# Copy this file to config.yaml and fill in your values
+
+# Location coordinates for searches
+latitude: 38.72
+longitude: -9.14
+
+# SerpApi API keys - add multiple keys here for rotation
+# Keys will be automatically rotated when one exceeds rate limits
+# Format: use a dash (-) followed by the key in quotes, one per line
+# Example:
+# api_keys:
+#   - "your-api-key-1"
+#   - "your-api-key-2"
+api_keys: []  # Empty list - add your keys above using the format shown in comments
+
+# Google Maps API key for direct Google Maps API calls
+google_maps_api_key: ""
+

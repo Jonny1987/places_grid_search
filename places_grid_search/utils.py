@@ -6,8 +6,8 @@ Shared utilities for SerpApi requests with API key rotation on HTTP 429.
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-import json
 import os
+import yaml
 import threading
 import math
 import sqlite3
@@ -34,7 +34,7 @@ _DISABLED_API_KEYS: set[str] = set()
 def default_config_path() -> str:
     here = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(here)
-    return os.path.join(project_root, "config.json")
+    return os.path.join(project_root, "config.yaml")
 
 
 def set_api_keys_config_path(config_path: str) -> None:
@@ -48,7 +48,7 @@ def _load_api_keys_from_config() -> List[str]:
         return []
     try:
         with open(path, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
+            cfg = yaml.safe_load(f)
     except Exception:
         return []
 
@@ -78,7 +78,7 @@ def get_api_keys() -> List[str]:
         keys = _load_api_keys_from_config()
         if not keys:
             raise RuntimeError(
-                "No SerpApi API keys found. Add 'api_keys' (list) or 'api_key' to config.json."
+                "No SerpApi API keys found. Add 'api_keys' (list) or 'api_key' to config.yaml."
             )
         SERP_API_KEYS = keys
         _API_KEY_INDEX = 0
@@ -191,12 +191,12 @@ def meters_per_degree_lon_at_lat(latitude_deg: float) -> float:
 
 
 def read_config(config_path: str) -> Tuple[float, float]:
-    """Read latitude and longitude from JSON config.
+    """Read latitude and longitude from YAML config.
 
     Expected keys: 'latitude', 'longitude'. Returns (lat, lon) as floats.
     """
     with open(config_path, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
+        cfg = yaml.safe_load(f)
 
     try:
         latitude = float(cfg["latitude"])  # type: ignore[arg-type]
@@ -210,12 +210,12 @@ def read_config(config_path: str) -> Tuple[float, float]:
 def read_google_api_key(config_path: str) -> str:
     """Read Google Maps API key from config under 'google_maps_api_key'."""
     with open(config_path, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
+        cfg = yaml.safe_load(f)
     key = cfg.get("google_maps_api_key")
     if isinstance(key, str) and key.strip():
         return key.strip()
     raise SystemExit(
-        "Missing Google API key in config. Add 'google_maps_api_key' to config.json."
+        "Missing Google API key in config. Add 'google_maps_api_key' to config.yaml."
     )
 
 
