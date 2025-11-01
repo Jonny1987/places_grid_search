@@ -27,6 +27,8 @@ SERP_API_KEYS_LOCK = threading.Lock()
 _API_KEY_COOLDOWNS: Dict[str, Tuple[datetime, int]] = {}
 # Initial cooldown duration in seconds (doubles with each successive 429)
 _INITIAL_COOLDOWN_SECONDS = 60
+# Permanently disabled API keys (e.g., account has run out of searches)
+_DISABLED_API_KEYS: set[str] = set()
 
 
 def default_config_path() -> str:
@@ -86,7 +88,16 @@ def get_api_keys() -> List[str]:
 def current_api_key() -> str:
     """Get the current API key to use."""
     keys = get_api_keys()
-    return keys[_API_KEY_INDEX]
+    key = keys[_API_KEY_INDEX]
+    # If current key is disabled, advance until we find a non-disabled key
+    max_iterations = len(keys)
+    iterations = 0
+    while key in _DISABLED_API_KEYS and iterations < max_iterations:
+        advance_api_key()
+        keys = get_api_keys()
+        key = keys[_API_KEY_INDEX]
+        iterations += 1
+    return key
 
 
 def advance_api_key() -> None:
@@ -106,6 +117,9 @@ def advance_api_key() -> None:
             iterations += 1
 
             key = keys[_API_KEY_INDEX]
+            # Skip disabled keys
+            if key in _DISABLED_API_KEYS:
+                continue
             # Check if this key is in cooldown
             if key in _API_KEY_COOLDOWNS:
                 unlock_time, _ = _API_KEY_COOLDOWNS[key]
@@ -113,7 +127,7 @@ def advance_api_key() -> None:
                     # Key is still in cooldown, continue to next
                     continue
 
-            # Found a key that's not in cooldown (or cooldown expired)
+            # Found a key that's not disabled and not in cooldown (or cooldown expired)
             return
 
         # All keys are in cooldown, but advance anyway to avoid infinite loop
@@ -151,6 +165,19 @@ def mark_api_key_cooldown(api_key: str) -> None:
 
         unlock_time = now + timedelta(seconds=new_duration)
         _API_KEY_COOLDOWNS[api_key] = (unlock_time, consecutive_count)
+
+
+def mark_api_key_disabled(api_key: str) -> None:
+    """Permanently disable an API key (e.g., account has run out of searches).
+
+    This function is thread-safe and acquires SERP_API_KEYS_LOCK internally.
+    """
+    global _DISABLED_API_KEYS
+    with SERP_API_KEYS_LOCK:
+        _DISABLED_API_KEYS.add(api_key)
+        print(
+            f"API key {api_key} permanently disabled: account has run out of searches"
+        )
 
 
 def meters_per_degree_lat() -> float:
