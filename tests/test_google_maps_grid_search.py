@@ -1,3 +1,4 @@
+from decimal import Decimal
 import math
 
 from google_place_review_finder.google_maps_grid_search import (
@@ -34,10 +35,30 @@ def test_generate_grid_cell_rectangles_2x2():
         min_lat=-0.008, max_lat=0.012, min_lon=-0.008, max_lon=0.012, step_deg=0.01
     )
     expected = [
-        (-0.008, -0.008, 0.002, 0.002),
-        (-0.008, 0.002, 0.002, 0.012),
-        (0.002, -0.008, 0.012, 0.002),
-        (0.002, 0.002, 0.012, 0.012),
+        (
+            Decimal(str(-0.008)),
+            Decimal(str(-0.008)),
+            Decimal(str(0.002)),
+            Decimal(str(0.002)),
+        ),
+        (
+            Decimal(str(-0.008)),
+            Decimal(str(0.002)),
+            Decimal(str(0.002)),
+            Decimal(str(0.012)),
+        ),
+        (
+            Decimal(str(0.002)),
+            Decimal(str(-0.008)),
+            Decimal(str(0.012)),
+            Decimal(str(0.002)),
+        ),
+        (
+            Decimal(str(0.002)),
+            Decimal(str(0.002)),
+            Decimal(str(0.012)),
+            Decimal(str(0.012)),
+        ),
     ]
     assert rects == expected
 
@@ -52,12 +73,32 @@ def test_generate_grid_cell_rectangles_trims_last_cells():
         min_lat=0.0, max_lat=0.015, min_lon=0.0, max_lon=0.025, step_deg=0.01
     )
     expected = [
-        (0.0, 0.0, 0.01, 0.01),
-        (0.0, 0.01, 0.01, 0.02),
-        (0.0, 0.02, 0.01, 0.025),
-        (0.01, 0.0, 0.015, 0.01),
-        (0.01, 0.01, 0.015, 0.02),
-        (0.01, 0.02, 0.015, 0.025),
+        (Decimal(str(0.0)), Decimal(str(0.0)), Decimal(str(0.01)), Decimal(str(0.01))),
+        (Decimal(str(0.0)), Decimal(str(0.01)), Decimal(str(0.01)), Decimal(str(0.02))),
+        (
+            Decimal(str(0.0)),
+            Decimal(str(0.02)),
+            Decimal(str(0.01)),
+            Decimal(str(0.025)),
+        ),
+        (
+            Decimal(str(0.01)),
+            Decimal(str(0.0)),
+            Decimal(str(0.015)),
+            Decimal(str(0.01)),
+        ),
+        (
+            Decimal(str(0.01)),
+            Decimal(str(0.01)),
+            Decimal(str(0.015)),
+            Decimal(str(0.02)),
+        ),
+        (
+            Decimal(str(0.01)),
+            Decimal(str(0.02)),
+            Decimal(str(0.015)),
+            Decimal(str(0.025)),
+        ),
     ]
     assert rects == expected
 
@@ -68,9 +109,9 @@ def test_generate_grid_cell_rectangles_trims_last_cells():
 def test_subdivide_rectangle_quadrants_in_order():
     rects = subdivide_rectangle(min_lat=0.0, max_lat=2.0, min_lon=0.0, max_lon=2.0)
     expected = [
-        (0.0, 0.0, 1.0, 1.0),
-        (0.0, 1.0, 1.0, 2.0),
-        (1.0, 0.0, 2.0, 1.0),
-        (1.0, 1.0, 2.0, 2.0),
+        (Decimal(str(0.0)), Decimal(str(0.0)), Decimal(str(1.0)), Decimal(str(1.0))),
+        (Decimal(str(0.0)), Decimal(str(1.0)), Decimal(str(1.0)), Decimal(str(2.0))),
+        (Decimal(str(1.0)), Decimal(str(0.0)), Decimal(str(2.0)), Decimal(str(1.0))),
+        (Decimal(str(1.0)), Decimal(str(1.0)), Decimal(str(2.0)), Decimal(str(2.0))),
     ]
     assert rects == expected

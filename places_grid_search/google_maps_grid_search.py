@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
+from tqdm import tqdm
 from typing import Any, Dict, List, Optional, Tuple
+from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 
 from google_place_review_finder.google_maps_nearby_search import (
     collect_local_results as nearby_collect,
@@ -46,7 +47,7 @@ from google_place_review_finder.utils import (
 
 def compute_bounding_box(
     center_lat: float, center_lon: float, radius_m: int, step_deg: float = 0.002
-) -> Tuple[float, float, float, float]:
+) -> Tuple[Decimal, Decimal, Decimal, Decimal]:
     """Compute a snapped bounding box around center with given radius, aligned
     to a global lattice of size step_deg (default 0.002°).
 
@@ -59,25 +60,40 @@ def compute_bounding_box(
         # Extremely high latitude; fall back to small epsilon to avoid div-by-zero
         lon_m_per_deg = 1e-6
 
-    dlat = float(radius_m) / lat_m_per_deg
-    dlon = float(radius_m) / lon_m_per_deg
+    # Use Decimal for precise arithmetic
+    d_center_lat = Decimal(str(center_lat))
+    d_center_lon = Decimal(str(center_lon))
+    d_radius = Decimal(int(radius_m))
+    d_lat_m_per_deg = Decimal(str(lat_m_per_deg))
+    d_lon_m_per_deg = Decimal(str(lon_m_per_deg))
+
+    d_dlat = d_radius / d_lat_m_per_deg
+    d_dlon = d_radius / d_lon_m_per_deg
 
     # Unsnapped bounds from radius
-    raw_min_lat = center_lat - dlat
-    raw_max_lat = center_lat + dlat
-    raw_min_lon = center_lon - dlon
-    raw_max_lon = center_lon + dlon
+    d_raw_min_lat = d_center_lat - d_dlat
+    d_raw_max_lat = d_center_lat + d_dlat
+    d_raw_min_lon = d_center_lon - d_dlon
+    d_raw_max_lon = d_center_lon + d_dlon
 
     # Snap to global step grid using floor/ceil
-    if step_deg <= 0:
-        step_deg = 0.002
+    d_step = Decimal(str(step_deg if step_deg > 0 else 0.002))
 
-    min_lat = math.floor(raw_min_lat / step_deg) * step_deg
-    max_lat = math.ceil(raw_max_lat / step_deg) * step_deg
-    min_lon = math.floor(raw_min_lon / step_deg) * step_deg
-    max_lon = math.ceil(raw_max_lon / step_deg) * step_deg
+    # floor(x/step)*step and ceil(x/step)*step using Decimal rounding modes
+    d_min_lat = (d_raw_min_lat / d_step).to_integral_value(
+        rounding=ROUND_FLOOR
+    ) * d_step
+    d_max_lat = (d_raw_max_lat / d_step).to_integral_value(
+        rounding=ROUND_CEILING
+    ) * d_step
+    d_min_lon = (d_raw_min_lon / d_step).to_integral_value(
+        rounding=ROUND_FLOOR
+    ) * d_step
+    d_max_lon = (d_raw_max_lon / d_step).to_integral_value(
+        rounding=ROUND_CEILING
+    ) * d_step
 
-    return min_lat, max_lat, min_lon, max_lon
+    return d_min_lat, d_max_lat, d_min_lon, d_max_lon
 
 
 def generate_grid_cell_rectangles(
@@ -86,23 +102,31 @@ def generate_grid_cell_rectangles(
     min_lon: float,
     max_lon: float,
     step_deg: float = 0.002,
-) -> List[Tuple[float, float, float, float]]:
+) -> List[Tuple[Decimal, Decimal, Decimal, Decimal]]:
     if step_deg <= 0:
         return []
 
-    height_deg = max(0.0, max_lat - min_lat)
-    width_deg = max(0.0, max_lon - min_lon)
+    d_min_lat = Decimal(str(min_lat))
+    d_max_lat = Decimal(str(max_lat))
+    d_min_lon = Decimal(str(min_lon))
+    d_max_lon = Decimal(str(max_lon))
+    d_step = Decimal(str(step_deg))
 
-    n_lat = int(math.ceil(height_deg / step_deg)) or 1
-    n_lon = int(math.ceil(width_deg / step_deg)) or 1
+    # Ensure non-negative extents
+    d_height = max(Decimal("0"), d_max_lat - d_min_lat)
+    d_width = max(Decimal("0"), d_max_lon - d_min_lon)
 
-    rectangles: List[Tuple[float, float, float, float]] = []
+    # Number of steps using ceiling
+    n_lat = int((d_height / d_step).to_integral_value(rounding=ROUND_CEILING)) or 1
+    n_lon = int((d_width / d_step).to_integral_value(rounding=ROUND_CEILING)) or 1
+
+    rectangles: List[Tuple[Decimal, Decimal, Decimal, Decimal]] = []
     for i in range(n_lat):
-        cell_min_lat = min_lat + i * step_deg
-        cell_max_lat = min(min_lat + (i + 1) * step_deg, max_lat)
+        cell_min_lat = d_min_lat + Decimal(i) * d_step
+        cell_max_lat = min(d_min_lat + Decimal(i + 1) * d_step, d_max_lat)
         for j in range(n_lon):
-            cell_min_lon = min_lon + j * step_deg
-            cell_max_lon = min(min_lon + (j + 1) * step_deg, max_lon)
+            cell_min_lon = d_min_lon + Decimal(j) * d_step
+            cell_max_lon = min(d_min_lon + Decimal(j + 1) * d_step, d_max_lon)
             rectangles.append((cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon))
 
     return rectangles
@@ -114,6 +138,22 @@ def subdivide_rectangle(
     min_lon: float,
     max_lon: float,
 ) -> List[Tuple[float, float, float, float]]:
+    # Support Decimal inputs without mixing with floats
+    if isinstance(min_lat, Decimal) or isinstance(max_lat, Decimal):
+        two = Decimal(2)
+        d_min_lat = Decimal(min_lat)
+        d_max_lat = Decimal(max_lat)
+        d_min_lon = Decimal(min_lon)
+        d_max_lon = Decimal(max_lon)
+        mid_lat = (d_min_lat + d_max_lat) / two
+        mid_lon = (d_min_lon + d_max_lon) / two
+        return [
+            (d_min_lat, d_min_lon, mid_lat, mid_lon),  # SW
+            (d_min_lat, mid_lon, mid_lat, d_max_lon),  # SE
+            (mid_lat, d_min_lon, d_max_lat, mid_lon),  # NW
+            (mid_lat, mid_lon, d_max_lat, d_max_lon),  # NE
+        ]
+
     mid_lat = (min_lat + max_lat) / 2.0
     mid_lon = (min_lon + max_lon) / 2.0
     return [

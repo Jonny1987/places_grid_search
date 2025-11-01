@@ -3,6 +3,7 @@
 Shared utilities for SerpApi requests with API key rotation on HTTP 429.
 """
 
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 import json
@@ -161,10 +162,10 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS nearby_searches (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            min_lat REAL NOT NULL,
-            min_lon REAL NOT NULL,
-            max_lat REAL NOT NULL,
-            max_lon REAL NOT NULL,
+            min_lat TEXT NOT NULL,
+            min_lon TEXT NOT NULL,
+            max_lat TEXT NOT NULL,
+            max_lon TEXT NOT NULL,
             types TEXT NOT NULL,
             fetched_at TEXT NOT NULL
         )
@@ -196,10 +197,10 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS text_searches (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            min_lat REAL NOT NULL,
-            min_lon REAL NOT NULL,
-            max_lat REAL NOT NULL,
-            max_lon REAL NOT NULL,
+            min_lat TEXT NOT NULL,
+            min_lon TEXT NOT NULL,
+            max_lat TEXT NOT NULL,
+            max_lon TEXT NOT NULL,
             query TEXT NOT NULL,
             fetched_at TEXT NOT NULL
         )
@@ -395,60 +396,44 @@ def save_text_search_places(
 
 def find_existing_nearby_search(
     *,
-    min_lat: float,
-    min_lon: float,
-    max_lat: float,
-    max_lon: float,
+    min_lat: Decimal,
+    min_lon: Decimal,
+    max_lat: Decimal,
+    max_lon: Decimal,
     types: str,
     db_path: Optional[str] = None,
 ) -> Optional[int]:
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
         _ensure_search_log_tables(conn)
-        cur = conn.execute(
-            """
+        query = f"""
             SELECT id FROM nearby_searches
-            WHERE min_lat = ? AND min_lon = ? AND max_lat = ? AND max_lon = ? AND types = ?
+            WHERE min_lat = {str(min_lat)} AND min_lon = {str(min_lon)} AND max_lat = {str(max_lat)} AND max_lon = {str(max_lon)} AND types = "{str(types)}"
             ORDER BY id DESC LIMIT 1
-            """,
-            (
-                float(min_lat),
-                float(min_lon),
-                float(max_lat),
-                float(max_lon),
-                str(types),
-            ),
-        )
+            """
+        cur = conn.execute(query)
         row = cur.fetchone()
         return int(row[0]) if row else None
 
 
 def find_existing_text_search(
     *,
-    min_lat: float,
-    min_lon: float,
-    max_lat: float,
-    max_lon: float,
+    min_lat: Decimal,
+    min_lon: Decimal,
+    max_lat: Decimal,
+    max_lon: Decimal,
     query: str,
     db_path: Optional[str] = None,
 ) -> Optional[int]:
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
         _ensure_search_log_tables(conn)
-        cur = conn.execute(
-            """
+        query = f"""
             SELECT id FROM text_searches
-            WHERE min_lat = ? AND min_lon = ? AND max_lat = ? AND max_lon = ? AND query = ?
+            WHERE min_lat = {str(min_lat)} AND min_lon = {str(min_lon)} AND max_lat = {str(max_lat)} AND max_lon = {str(max_lon)} AND query = "{str(query)}"
             ORDER BY id DESC LIMIT 1
-            """,
-            (
-                float(min_lat),
-                float(min_lon),
-                float(max_lat),
-                float(max_lon),
-                str(query),
-            ),
-        )
+            """
+        cur = conn.execute(query)
         row = cur.fetchone()
         return int(row[0]) if row else None
 
