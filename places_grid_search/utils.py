@@ -11,7 +11,7 @@ import os
 import threading
 import math
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 
 SERPAPI_ENDPOINT = "https://serpapi.com/search.json"
@@ -21,6 +21,12 @@ _CONFIG_PATH: Optional[str] = None
 SERP_API_KEYS: List[str] = []
 _API_KEY_INDEX: int = 0
 SERP_API_KEYS_LOCK = threading.Lock()
+
+# Cooldown tracking: maps API key to (unlock_time, consecutive_429_count)
+# unlock_time is a datetime when the key can be used again
+_API_KEY_COOLDOWNS: Dict[str, Tuple[datetime, int]] = {}
+# Initial cooldown duration in seconds (doubles with each successive 429)
+_INITIAL_COOLDOWN_SECONDS = 60
 
 
 def default_config_path() -> str:
@@ -81,10 +87,68 @@ def current_api_key() -> str:
 
 
 def advance_api_key() -> None:
+    """Advance to the next API key, skipping keys that are in cooldown.
+
+    This function is thread-safe and acquires SERP_API_KEYS_LOCK internally.
+    """
     global _API_KEY_INDEX
     if not SERP_API_KEYS:
         return
-    _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(SERP_API_KEYS)
+
+    with SERP_API_KEYS_LOCK:
+        max_iterations = len(SERP_API_KEYS)
+        iterations = 0
+
+        while iterations < max_iterations:
+            _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(SERP_API_KEYS)
+            iterations += 1
+
+            key = SERP_API_KEYS[_API_KEY_INDEX]
+            # Check if this key is in cooldown
+            if key in _API_KEY_COOLDOWNS:
+                unlock_time, _ = _API_KEY_COOLDOWNS[key]
+                if datetime.now(timezone.utc) < unlock_time:
+                    # Key is still in cooldown, continue to next
+                    continue
+
+            # Found a key that's not in cooldown (or cooldown expired)
+            return
+
+        # All keys are in cooldown, but advance anyway to avoid infinite loop
+        # The caller should handle the case where all keys are exhausted
+        _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(SERP_API_KEYS)
+
+
+def mark_api_key_cooldown(api_key: str) -> None:
+    """Mark an API key for cooldown after a 429 error.
+
+    If the key was already in cooldown, the duration is doubled.
+    Otherwise, sets initial cooldown duration.
+    This function is thread-safe and acquires SERP_API_KEYS_LOCK internally.
+    """
+    global _API_KEY_COOLDOWNS
+    now = datetime.now(timezone.utc)
+
+    with SERP_API_KEYS_LOCK:
+        if api_key in _API_KEY_COOLDOWNS:
+            # Key was already in cooldown - double the remaining duration
+            unlock_time, consecutive_count = _API_KEY_COOLDOWNS[api_key]
+            remaining = unlock_time - now
+            if remaining.total_seconds() > 0:
+                print(
+                    f"Key {api_key} is still in cooldown for {remaining.total_seconds()} seconds"
+                )
+            else:
+                # Cooldown expired but got another 429 - use exponential backoff
+                new_duration = _INITIAL_COOLDOWN_SECONDS * (2**consecutive_count)
+            consecutive_count += 1
+        else:
+            # First 429 for this key
+            new_duration = _INITIAL_COOLDOWN_SECONDS
+            consecutive_count = 1
+
+        unlock_time = now + timedelta(seconds=new_duration)
+        _API_KEY_COOLDOWNS[api_key] = (unlock_time, consecutive_count)
 
 
 def meters_per_degree_lat() -> float:
