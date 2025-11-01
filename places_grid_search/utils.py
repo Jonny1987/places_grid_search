@@ -64,11 +64,15 @@ def _load_api_keys_from_config() -> List[str]:
     return keys
 
 
-def ensure_api_keys_loaded() -> None:
+def get_api_keys() -> List[str]:
+    """Get API keys, ensuring they are loaded if not already.
+
+    This function is thread-safe and will load keys from config if needed.
+    """
     global SERP_API_KEYS, _API_KEY_INDEX
     with SERP_API_KEYS_LOCK:
         if SERP_API_KEYS:
-            return
+            return SERP_API_KEYS
         keys = _load_api_keys_from_config()
         if not keys:
             raise RuntimeError(
@@ -76,14 +80,13 @@ def ensure_api_keys_loaded() -> None:
             )
         SERP_API_KEYS = keys
         _API_KEY_INDEX = 0
+        return SERP_API_KEYS
 
 
 def current_api_key() -> str:
-    if not SERP_API_KEYS:
-        raise RuntimeError(
-            "API keys not initialized. Call ensure_api_keys_loaded() first."
-        )
-    return SERP_API_KEYS[_API_KEY_INDEX]
+    """Get the current API key to use."""
+    keys = get_api_keys()
+    return keys[_API_KEY_INDEX]
 
 
 def advance_api_key() -> None:
@@ -92,18 +95,17 @@ def advance_api_key() -> None:
     This function is thread-safe and acquires SERP_API_KEYS_LOCK internally.
     """
     global _API_KEY_INDEX
-    if not SERP_API_KEYS:
-        return
+    keys = get_api_keys()
 
     with SERP_API_KEYS_LOCK:
-        max_iterations = len(SERP_API_KEYS)
+        max_iterations = len(keys)
         iterations = 0
 
         while iterations < max_iterations:
-            _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(SERP_API_KEYS)
+            _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(keys)
             iterations += 1
 
-            key = SERP_API_KEYS[_API_KEY_INDEX]
+            key = keys[_API_KEY_INDEX]
             # Check if this key is in cooldown
             if key in _API_KEY_COOLDOWNS:
                 unlock_time, _ = _API_KEY_COOLDOWNS[key]
@@ -116,7 +118,7 @@ def advance_api_key() -> None:
 
         # All keys are in cooldown, but advance anyway to avoid infinite loop
         # The caller should handle the case where all keys are exhausted
-        _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(SERP_API_KEYS)
+        _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(keys)
 
 
 def mark_api_key_cooldown(api_key: str) -> None:
