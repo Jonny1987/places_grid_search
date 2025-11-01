@@ -4,15 +4,14 @@ Grid-based place collection over a radius-bounded area.
 
 - Loads latitude/longitude from a JSON config file
 - Computes a bounding box around (lat, lon) for the given radius (meters)
-- Splits the box into ~200m x 200m cells (approx via 0.002° steps)
+- Splits the box into ~400m x 400m cells (approx via 0.004° steps) by default
 - For each cell center, queries Google Places:
   - Nearby Search (v1) if --types is provided
   - Text Search (v1) if --query is provided
 - Aggregates all results into a single list and prints JSON
 
 Notes:
-- Cell step is approximated as 0.002° for both latitude and longitude as requested
-- Per-cell radius defaults to min(input_radius, 150m) to best cover a ~200m cell
+- Cell step is approximated as 0.004° for both latitude and longitude by default
 """
 
 from __future__ import annotations
@@ -46,10 +45,10 @@ from google_place_review_finder.utils import (
 
 
 def compute_bounding_box(
-    center_lat: float, center_lon: float, radius_m: int, step_deg: float = 0.002
+    center_lat: float, center_lon: float, radius_m: int, step_deg: float = 0.004
 ) -> Tuple[Decimal, Decimal, Decimal, Decimal]:
     """Compute a snapped bounding box around center with given radius, aligned
-    to a global lattice of size step_deg (default 0.002°).
+    to a global lattice of size step_deg (default 0.004°).
 
     This ensures overlapping searches with slightly different centers share
     grid lines in their overlapping region.
@@ -77,7 +76,7 @@ def compute_bounding_box(
     d_raw_max_lon = d_center_lon + d_dlon
 
     # Snap to global step grid using floor/ceil
-    d_step = Decimal(str(step_deg if step_deg > 0 else 0.002))
+    d_step = Decimal(str(step_deg if step_deg > 0 else 0.004))
 
     # floor(x/step)*step and ceil(x/step)*step using Decimal rounding modes
     d_min_lat = (d_raw_min_lat / d_step).to_integral_value(
@@ -101,7 +100,7 @@ def generate_grid_cell_rectangles(
     max_lat: float,
     min_lon: float,
     max_lon: float,
-    step_deg: float = 0.002,
+    step_deg: float = 0.004,
 ) -> List[Tuple[Decimal, Decimal, Decimal, Decimal]]:
     if step_deg <= 0:
         return []
@@ -266,7 +265,7 @@ def collect_grid_results(
     radius: int,
     config_path: Optional[str] = None,
     hl: str = "en",
-    cell_step_degrees: float = 0.002,
+    cell_step_degrees: float = 0.004,
 ) -> List[Dict[str, Any]]:
     if not ((query and query.strip()) or (types and types.strip())):
         raise SystemExit("Provide either 'query' or 'types'.")
@@ -398,9 +397,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--cell-step",
         type=float,
-        default=0.002,
+        default=0.004,
         help=(
-            "Grid step in degrees for both latitude and longitude (default: 0.002 ~ 200m)."
+            "Grid step in degrees for both latitude and longitude (default: 0.004 ~ 400m)."
         ),
     )
     return parser.parse_args(argv)
