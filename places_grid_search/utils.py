@@ -317,10 +317,26 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS places (
             place_id TEXT PRIMARY KEY,
             name TEXT,
-            types TEXT
+            types TEXT,
+            website TEXT,
+            phone TEXT,
+            rating REAL,
+            user_rating_count INTEGER
         )
         """
     )
+    # Migrate existing databases: add newer columns if they are missing
+    existing_place_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(places)").fetchall()
+    }
+    for col, col_type in (
+        ("website", "TEXT"),
+        ("phone", "TEXT"),
+        ("rating", "REAL"),
+        ("user_rating_count", "INTEGER"),
+    ):
+        if col not in existing_place_cols:
+            conn.execute(f"ALTER TABLE places ADD COLUMN {col} {col_type}")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS nearby_search_places (
@@ -412,6 +428,10 @@ def _upsert_place(
     place_id: str,
     name: Optional[str],
     types: Optional[List[str]],
+    website: Optional[str] = None,
+    phone: Optional[str] = None,
+    rating: Optional[float] = None,
+    user_rating_count: Optional[int] = None,
 ) -> str:
     name_val = name or None
     types_str = None
@@ -419,16 +439,20 @@ def _upsert_place(
         # store as comma-separated string preserving order
         types_str = ",".join([str(t) for t in types if isinstance(t, str)]) or None
 
-    # Try insert, on conflict update name/types
+    # Try insert, on conflict update name/types and contact/rating fields
     cur = conn.execute(
         """
-        INSERT INTO places (place_id, name, types)
-        VALUES (?, ?, ?)
+        INSERT INTO places (place_id, name, types, website, phone, rating, user_rating_count)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(place_id) DO UPDATE SET
             name=excluded.name,
-            types=excluded.types
+            types=excluded.types,
+            website=excluded.website,
+            phone=excluded.phone,
+            rating=excluded.rating,
+            user_rating_count=excluded.user_rating_count
         """,
-        (place_id, name_val, types_str),
+        (place_id, name_val, types_str, website, phone, rating, user_rating_count),
     )
     # Always return the textual primary key
     return place_id
@@ -454,7 +478,16 @@ def save_nearby_search_places(
             raw_types = item.get("types")
             if isinstance(raw_types, list):
                 types_list = [t for t in raw_types if isinstance(t, str)]
-            place_key = _upsert_place(conn, pid, name, types_list)
+            place_key = _upsert_place(
+                conn,
+                pid,
+                name,
+                types_list,
+                website=item.get("website"),
+                phone=item.get("phone"),
+                rating=item.get("rating"),
+                user_rating_count=item.get("review_count"),
+            )
             conn.execute(
                 """
                 INSERT OR IGNORE INTO nearby_search_places (nearby_search_id, place_id)
@@ -485,7 +518,16 @@ def save_text_search_places(
             raw_types = item.get("types")
             if isinstance(raw_types, list):
                 types_list = [t for t in raw_types if isinstance(t, str)]
-            place_key = _upsert_place(conn, pid, name, types_list)
+            place_key = _upsert_place(
+                conn,
+                pid,
+                name,
+                types_list,
+                website=item.get("website"),
+                phone=item.get("phone"),
+                rating=item.get("rating"),
+                user_rating_count=item.get("review_count"),
+            )
             conn.execute(
                 """
                 INSERT OR IGNORE INTO text_search_places (text_search_id, place_id)
@@ -543,12 +585,20 @@ def find_existing_text_search(
         return int(row[0]) if row else None
 
 
-def _row_to_place(row: Tuple[Any, Any, Any]) -> Dict[str, Any]:
-    pid, name, types_str = row
+def _row_to_place(row: Tuple[Any, ...]) -> Dict[str, Any]:
+    pid, name, types_str, website, phone, rating, user_rating_count = row
     types_list: Optional[List[str]] = None
     if isinstance(types_str, str) and types_str:
         types_list = [t for t in types_str.split(",") if t]
-    return {"place_id": pid, "name": name, "types": types_list}
+    return {
+        "place_id": pid,
+        "name": name,
+        "types": types_list,
+        "website": website,
+        "phone": phone,
+        "rating": rating,
+        "review_count": user_rating_count,
+    }
 
 
 def get_places_for_nearby_search(
@@ -559,7 +609,7 @@ def get_places_for_nearby_search(
         _ensure_search_log_tables(conn)
         cur = conn.execute(
             """
-            SELECT p.place_id, p.name, p.types
+            SELECT p.place_id, p.name, p.types, p.website, p.phone, p.rating, p.user_rating_count
             FROM nearby_search_places AS nsp
             JOIN places AS p ON p.place_id = nsp.place_id
             WHERE nsp.nearby_search_id = ?
@@ -744,7 +794,7 @@ def get_places_for_text_search(
         _ensure_search_log_tables(conn)
         cur = conn.execute(
             """
-            SELECT p.place_id, p.name, p.types
+            SELECT p.place_id, p.name, p.types, p.website, p.phone, p.rating, p.user_rating_count
             FROM text_search_places AS tsp
             JOIN places AS p ON p.place_id = tsp.place_id
             WHERE tsp.text_search_id = ?

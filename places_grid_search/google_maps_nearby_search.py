@@ -100,7 +100,14 @@ def collect_local_results(
         "X-Goog-Api-Key": api_key,
         # Field mask controls returned fields and billing (single page only)
         "X-Goog-FieldMask": (
-            "places.displayName," "places.id," "places.businessStatus," "places.types"
+            "places.displayName,"
+            "places.id,"
+            "places.businessStatus,"
+            "places.types,"
+            "places.websiteUri,"
+            "places.nationalPhoneNumber,"
+            "places.rating,"
+            "places.userRatingCount"
         ),
     }
 
@@ -124,6 +131,10 @@ def collect_local_results(
                 "place_id": item.get("id"),
                 "business_status": businessStatus,
                 "types": item.get("types"),
+                "website": item.get("websiteUri"),
+                "phone": item.get("nationalPhoneNumber"),
+                "rating": item.get("rating"),
+                "review_count": item.get("userRatingCount"),
             }
 
             uid = normalized.get("place_id")

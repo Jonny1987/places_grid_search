@@ -74,6 +74,10 @@ def collect_local_results(
                     "places.id",
                     "places.businessStatus",
                     "places.types",
+                    "places.websiteUri",
+                    "places.nationalPhoneNumber",
+                    "places.rating",
+                    "places.userRatingCount",
                     "nextPageToken",
                 ]
             ),
@@ -103,6 +107,10 @@ def collect_local_results(
                     "place_id": item.get("id"),
                     "business_status": businessStatus,
                     "types": item.get("types"),
+                    "website": item.get("websiteUri"),
+                    "phone": item.get("nationalPhoneNumber"),
+                    "rating": item.get("rating"),
+                    "review_count": item.get("userRatingCount"),
                 }
 
                 uid = normalized.get("place_id")
