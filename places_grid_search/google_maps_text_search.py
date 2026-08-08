@@ -78,6 +78,9 @@ def collect_local_results(
                     "places.nationalPhoneNumber",
                     "places.rating",
                     "places.userRatingCount",
+                    "places.formattedAddress",
+                    "places.primaryType",
+                    "places.googleMapsUri",
                     "nextPageToken",
                 ]
             ),
@@ -111,6 +114,9 @@ def collect_local_results(
                     "phone": item.get("nationalPhoneNumber"),
                     "rating": item.get("rating"),
                     "review_count": item.get("userRatingCount"),
+                    "address": item.get("formattedAddress"),
+                    "primary_type": item.get("primaryType"),
+                    "google_maps_uri": item.get("googleMapsUri"),
                 }
 
                 uid = normalized.get("place_id")
