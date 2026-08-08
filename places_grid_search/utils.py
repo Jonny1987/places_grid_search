@@ -325,7 +325,8 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
             address TEXT,
             business_status TEXT,
             primary_type TEXT,
-            google_maps_uri TEXT
+            google_maps_uri TEXT,
+            business_type TEXT
         )
         """
     )
@@ -342,6 +343,7 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
         ("business_status", "TEXT"),
         ("primary_type", "TEXT"),
         ("google_maps_uri", "TEXT"),
+        ("business_type", "TEXT"),
     ):
         if col not in existing_place_cols:
             conn.execute(f"ALTER TABLE places ADD COLUMN {col} {col_type}")
