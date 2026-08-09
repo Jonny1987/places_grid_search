@@ -243,6 +243,11 @@ def rectangle_from_center_radius(
 
 
 def default_db_path() -> str:
+    # Allow the database location to be set via DB_PATH (e.g. a mounted volume
+    # on a hosted server); fall back to the repo-local file for local runs.
+    env_path = os.environ.get("DB_PATH")
+    if env_path:
+        return env_path
     here = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(here)
     return os.path.join(project_root, "search_log.sqlite3")
