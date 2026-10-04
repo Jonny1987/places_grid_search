@@ -267,6 +267,18 @@ def _collect_rectangle_with_subdivision(
     return union
 
 
+def normalise_types(types: Optional[str]) -> List[str]:
+    """Split a comma-separated Places types string into single types: trimmed,
+    lower-cased, de-duplicated, order kept. "Plumber, electrician,plumber" ->
+    ["plumber", "electrician"]."""
+    out: List[str] = []
+    for t in (types or "").split(","):
+        t = t.strip().lower()
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
 def collect_grid_results(
     *,
     query: Optional[str],
@@ -276,7 +288,9 @@ def collect_grid_results(
     hl: str = "en",
     cell_step_degrees: float = 0.04,
 ) -> List[Dict[str, Any]]:
-    if not ((query and query.strip()) or (types and types.strip())):
+    type_list = normalise_types(types)
+    text_query = (query or "").strip()
+    if not (text_query or type_list):
         raise SystemExit("Provide either 'query' or 'types'.")
 
     cfg_path = config_path or default_config_path()
@@ -294,77 +308,71 @@ def collect_grid_results(
         step_deg=cell_step_degrees,
     )
 
+    # One pass over the grid per type (or one text pass). A Nearby Search's
+    # 20-place page is shared across every type in the request, so a
+    # multi-type call can neither be cached per type nor give each type a full
+    # page. One call per type does both: every (cell, type) gets its own
+    # search-log row, so a later search for any subset or superset of these
+    # types reuses the rows that exist and fetches only the missing ones.
+    passes: List[Tuple[Optional[str], Optional[str]]] = (
+        [(None, t) for t in type_list] if type_list else [(text_query, None)]
+    )
+
     all_results: List[Dict[str, Any]] = []
     seen_ids: set = set()
-    total_rects = len(rectangles)
-    progress = tqdm(total=total_rects, desc="Searching grid square", unit="rect")
-    for cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon in rectangles:
-        # Check DB for an existing search of this grid cell with the same input.
-        # The cell's row is written only after its subdivisions completed and
-        # carries the whole subtree's places, so a hit is the complete answer.
-        if types and types.strip():
-            existing_id = find_existing_nearby_search(
-                min_lat=cell_min_lat,
-                min_lon=cell_min_lon,
-                max_lat=cell_max_lat,
-                max_lon=cell_max_lon,
-                types=types,
-            )
-            if existing_id:
-                cached = get_places_for_nearby_search(existing_id)
-                for item in cached:
-                    if not isinstance(item, dict):
-                        continue
-                    uid = item.get("place_id")
-                    if uid and uid in seen_ids:
-                        continue
-                    if uid:
-                        seen_ids.add(uid)
-                    all_results.append(item)
-                # Skip live fetch for this rectangle
-                progress.set_postfix_str(f"places={len(all_results)}")
-                progress.update(1)
+    progress = tqdm(total=len(rectangles) * len(passes), desc="Searching grid square", unit="rect")
+
+    def _take(items: List[Dict[str, Any]]) -> None:
+        for item in items:
+            if not isinstance(item, dict):
                 continue
-        else:
-            existing_id = find_existing_text_search(
-                min_lat=cell_min_lat,
-                min_lon=cell_min_lon,
-                max_lat=cell_max_lat,
-                max_lon=cell_max_lon,
-                query=(query or ""),
-            )
-            if existing_id:
-                cached = get_places_for_text_search(existing_id)
-                for item in cached:
-                    if not isinstance(item, dict):
-                        continue
-                    uid = item.get("place_id")
-                    if uid and uid in seen_ids:
-                        continue
-                    if uid:
-                        seen_ids.add(uid)
-                    all_results.append(item)
-                # Skip live fetch for this rectangle
-                progress.set_postfix_str(f"places={len(all_results)}")
-                progress.update(1)
-                continue
-        batch = _collect_rectangle_with_subdivision(
-            query=query,
-            types=types,
-            rect=(cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon),
-            hl=hl,
-            config_path=cfg_path,
-            depth_left=3,
-        )
-        for item in batch:
             uid = item.get("place_id")
             if uid and uid in seen_ids:
                 continue
             if uid:
                 seen_ids.add(uid)
             all_results.append(item)
-        progress.set_postfix_str(f"places={len(all_results)}")
-        progress.update(1)
+
+    for pass_query, pass_type in passes:
+        for cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon in rectangles:
+            # Check DB for an existing search of this grid cell with the same
+            # input. The cell's row is written only after its subdivisions
+            # completed and carries the whole subtree's places, so a hit is the
+            # complete answer.
+            if pass_type:
+                existing_id = find_existing_nearby_search(
+                    min_lat=cell_min_lat,
+                    min_lon=cell_min_lon,
+                    max_lat=cell_max_lat,
+                    max_lon=cell_max_lon,
+                    types=pass_type,
+                )
+                cached = get_places_for_nearby_search(existing_id) if existing_id else None
+            else:
+                existing_id = find_existing_text_search(
+                    min_lat=cell_min_lat,
+                    min_lon=cell_min_lon,
+                    max_lat=cell_max_lat,
+                    max_lon=cell_max_lon,
+                    query=pass_query or "",
+                )
+                cached = get_places_for_text_search(existing_id) if existing_id else None
+
+            if cached is not None:
+                _take(cached)  # skip the live fetch for this rectangle
+            else:
+                _take(
+                    _collect_rectangle_with_subdivision(
+                        query=pass_query,
+                        types=pass_type,
+                        rect=(cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon),
+                        hl=hl,
+                        config_path=cfg_path,
+                        depth_left=3,
+                    )
+                )
+            progress.set_postfix_str(f"places={len(all_results)}")
+            progress.update(1)
     progress.close()
     return all_results
 
