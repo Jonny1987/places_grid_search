@@ -163,6 +163,22 @@ def subdivide_rectangle(
     ]
 
 
+def _dedupe_by_place_id(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keep the first occurrence of each place_id, in order; drop non-dicts."""
+    out: List[Dict[str, Any]] = []
+    seen: set = set()
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        uid = item.get("place_id")
+        if uid and uid in seen:
+            continue
+        if uid:
+            seen.add(uid)
+        out.append(item)
+    return out
+
+
 def _collect_rectangle_with_subdivision(
     *,
     query: Optional[str],
@@ -171,15 +187,27 @@ def _collect_rectangle_with_subdivision(
     hl: str,
     config_path: str,
     depth_left: int,
-    seen_ids: set,
 ) -> List[Dict[str, Any]]:
+    """Fetch ``rect`` and return every place found in it, recursing into its
+    quarters when the page comes back full.
+
+    The rectangle's search-log row is written only AFTER its whole subtree has
+    completed, and it links the union of the rectangle's own page and
+    everything the quarters found. That makes the top-level grid cell the unit
+    of the cache: a later run's lookup of the cell returns the complete set,
+    and a run interrupted mid-cell leaves no row for it, so the cell is simply
+    redone next time. Quarter rectangles are logged the same way, as the audit
+    trail of what was actually called, but nothing looks them up.
+
+    The returned list is deduplicated by place_id within this subtree only;
+    the caller deduplicates across cells.
+    """
     min_lat, min_lon, max_lat, max_lon = rect
 
     # Base guard: avoid degenerate rectangles
     if max_lat <= min_lat or max_lon <= min_lon:
         return []
 
-    # Fetch for this rectangle
     if types and types.strip():
         results = nearby_collect(
             types=types,
@@ -190,17 +218,6 @@ def _collect_rectangle_with_subdivision(
             hl=hl,
             config_path=config_path,
         )
-        # Log rectangle fetch for Nearby
-        nearby_id = log_nearby_search(
-            min_lat=min_lat,
-            min_lon=min_lon,
-            max_lat=max_lat,
-            max_lon=max_lon,
-            types=types,
-        )
-        # Persist batch places and link to this nearby_search row
-        if isinstance(results, list):
-            save_nearby_search_places(nearby_search_id=nearby_id, places=results)
         cap = 20
     else:
         results = text_collect(
@@ -213,25 +230,16 @@ def _collect_rectangle_with_subdivision(
             hl=hl,
             config_path=config_path,
         )
-        # Log rectangle fetch for Text
-        text_id = log_text_search(
-            min_lat=min_lat,
-            min_lon=min_lon,
-            max_lat=max_lat,
-            max_lon=max_lon,
-            query=(query or ""),
-        )
-        # Persist batch places and link to this text_search row
-        if isinstance(results, list):
-            save_text_search_places(text_search_id=text_id, places=results)
         cap = 60
 
-    # If we likely hit a cap, subdivide further (if depth allows)
-    if depth_left > 0 and isinstance(results, list) and len(results) >= cap:
-        sub_rects = subdivide_rectangle(min_lat, max_lat, min_lon, max_lon)
-        aggregated: List[Dict[str, Any]] = []
-        for sr in sub_rects:
-            aggregated.extend(
+    found: List[Dict[str, Any]] = list(results) if isinstance(results, list) else []
+
+    # A full page means the API capped the answer: quarter the rectangle and
+    # fetch each part. The rectangle's own page is kept as well — it costs
+    # nothing and covers the corners the quarters' circles can miss.
+    if depth_left > 0 and len(found) >= cap:
+        for sr in subdivide_rectangle(min_lat, max_lat, min_lon, max_lon):
+            found.extend(
                 _collect_rectangle_with_subdivision(
                     query=query,
                     types=types,
@@ -239,23 +247,24 @@ def _collect_rectangle_with_subdivision(
                     hl=hl,
                     config_path=config_path,
                     depth_left=depth_left - 1,
-                    seen_ids=seen_ids,
                 )
             )
-        return aggregated
 
-    # Deduplicate while returning
-    deduped: List[Dict[str, Any]] = []
-    for item in results or []:
-        if not isinstance(item, dict):
-            continue
-        uid = item.get("place_id")
-        if uid and uid in seen_ids:
-            continue
-        if uid:
-            seen_ids.add(uid)
-        deduped.append(item)
-    return deduped
+    union = _dedupe_by_place_id(found)
+
+    # Log this rectangle now that its subtree is complete, carrying the union.
+    if types and types.strip():
+        search_id = log_nearby_search(
+            min_lat=min_lat, min_lon=min_lon, max_lat=max_lat, max_lon=max_lon, types=types,
+        )
+        save_nearby_search_places(nearby_search_id=search_id, places=union)
+    else:
+        search_id = log_text_search(
+            min_lat=min_lat, min_lon=min_lon, max_lat=max_lat, max_lon=max_lon, query=(query or ""),
+        )
+        save_text_search_places(text_search_id=search_id, places=union)
+
+    return union
 
 
 def collect_grid_results(
@@ -290,7 +299,9 @@ def collect_grid_results(
     total_rects = len(rectangles)
     progress = tqdm(total=total_rects, desc="Searching grid square", unit="rect")
     for cell_min_lat, cell_min_lon, cell_max_lat, cell_max_lon in rectangles:
-        # Check DB for an existing search of this grid cell with the same input
+        # Check DB for an existing search of this grid cell with the same input.
+        # The cell's row is written only after its subdivisions completed and
+        # carries the whole subtree's places, so a hit is the complete answer.
         if types and types.strip():
             existing_id = find_existing_nearby_search(
                 min_lat=cell_min_lat,
@@ -344,11 +355,14 @@ def collect_grid_results(
             hl=hl,
             config_path=cfg_path,
             depth_left=3,
-            seen_ids=seen_ids,
         )
-
-        if isinstance(batch, list):
-            all_results.extend(batch)
+        for item in batch:
+            uid = item.get("place_id")
+            if uid and uid in seen_ids:
+                continue
+            if uid:
+                seen_ids.add(uid)
+            all_results.append(item)
         progress.set_postfix_str(f"places={len(all_results)}")
         progress.update(1)
     progress.close()
