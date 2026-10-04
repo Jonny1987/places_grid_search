@@ -253,6 +253,16 @@ def default_db_path() -> str:
     return os.path.join(project_root, "search_log.sqlite3")
 
 
+def coord_key(x: Any) -> str:
+    """Canonical text form of a grid coordinate, used for every search-log
+    write and lookup: six decimal places (about ten centimetres), built via
+    Decimal(str(x)) so float representation noise can never leak in. Every
+    value the grid produces has at most a few decimals, so the key is exact
+    for cells and sub-cells at any depth; both sides of a lookup go through
+    this function, so a match is exact by construction."""
+    return str(Decimal(str(x)).quantize(Decimal("0.000001")))
+
+
 def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute(
@@ -374,6 +384,20 @@ def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    # The cache lookups are exact matches on the four edges plus the type or
+    # query, so give them an index seek instead of a table scan.
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_nearby_searches_cell
+        ON nearby_searches (min_lat, min_lon, max_lat, max_lon, types)
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_text_searches_cell
+        ON text_searches (min_lat, min_lon, max_lat, max_lon, query)
+        """
+    )
 
 
 def log_nearby_search(
@@ -395,10 +419,10 @@ def log_nearby_search(
             VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
-                float(min_lat),
-                float(min_lon),
-                float(max_lat),
-                float(max_lon),
+                coord_key(min_lat),
+                coord_key(min_lon),
+                coord_key(max_lat),
+                coord_key(max_lon),
                 str(types),
                 fetched_at,
             ),
@@ -426,10 +450,10 @@ def log_text_search(
             VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
-                float(min_lat),
-                float(min_lon),
-                float(max_lat),
-                float(max_lon),
+                coord_key(min_lat),
+                coord_key(min_lon),
+                coord_key(max_lat),
+                coord_key(max_lon),
                 str(query),
                 fetched_at,
             ),
@@ -599,12 +623,14 @@ def find_existing_nearby_search(
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
         _ensure_search_log_tables(conn)
-        query = f"""
-            SELECT id FROM nearby_searches
-            WHERE min_lat = {str(min_lat)} AND min_lon = {str(min_lon)} AND max_lat = {str(max_lat)} AND max_lon = {str(max_lon)} AND types = "{str(types)}"
-            ORDER BY id DESC LIMIT 1
+        cur = conn.execute(
             """
-        cur = conn.execute(query)
+            SELECT id FROM nearby_searches
+            WHERE min_lat = ? AND min_lon = ? AND max_lat = ? AND max_lon = ? AND types = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (coord_key(min_lat), coord_key(min_lon), coord_key(max_lat), coord_key(max_lon), str(types)),
+        )
         row = cur.fetchone()
         return int(row[0]) if row else None
 
@@ -621,12 +647,14 @@ def find_existing_text_search(
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
         _ensure_search_log_tables(conn)
-        query = f"""
-            SELECT id FROM text_searches
-            WHERE min_lat = {str(min_lat)} AND min_lon = {str(min_lon)} AND max_lat = {str(max_lat)} AND max_lon = {str(max_lon)} AND query = "{str(query)}"
-            ORDER BY id DESC LIMIT 1
+        cur = conn.execute(
             """
-        cur = conn.execute(query)
+            SELECT id FROM text_searches
+            WHERE min_lat = ? AND min_lon = ? AND max_lat = ? AND max_lon = ? AND query = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (coord_key(min_lat), coord_key(min_lon), coord_key(max_lat), coord_key(max_lon), str(query)),
+        )
         row = cur.fetchone()
         return int(row[0]) if row else None
 
