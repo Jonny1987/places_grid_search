@@ -320,7 +320,10 @@ def collect_grid_results(
 
     all_results: List[Dict[str, Any]] = []
     seen_ids: set = set()
-    progress = tqdm(total=len(rectangles) * len(passes), desc="Searching grid square", unit="rect")
+    # disable=None: show the bar only on a terminal. Under the server the
+    # output is a log stream, where the bar's stderr redraws read as a wall
+    # of red lines; the dashboard reports progress through the status strip.
+    progress = tqdm(total=len(rectangles) * len(passes), desc="Searching grid square", unit="rect", disable=None)
 
     def _take(items: List[Dict[str, Any]]) -> None:
         for item in items:
