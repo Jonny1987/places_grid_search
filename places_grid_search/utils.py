@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Shared utilities for SerpApi requests with API key rotation on HTTP 429.
+Shared utilities for the Google Places searches: config reading, grid
+geometry helpers, and the SQLite search log (searches, places, reviews).
 """
 
 from decimal import Decimal
@@ -8,178 +9,17 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import os
 import yaml
-import threading
 import math
 import sqlite3
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from google_place_review_finder.models import ReviewData
-
-
-SERPAPI_ENDPOINT = "https://serpapi.com/search.json"
-
-
-_CONFIG_PATH: Optional[str] = None
-SERP_API_KEYS: List[str] = []
-_API_KEY_INDEX: int = 0
-SERP_API_KEYS_LOCK = threading.Lock()
-
-# Cooldown tracking: maps API key to (unlock_time, consecutive_429_count)
-# unlock_time is a datetime when the key can be used again
-_API_KEY_COOLDOWNS: Dict[str, Tuple[datetime, int]] = {}
-# Initial cooldown duration in seconds (doubles with each successive 429)
-_INITIAL_COOLDOWN_SECONDS = 60
-# Permanently disabled API keys (e.g., account has run out of searches)
-_DISABLED_API_KEYS: set[str] = set()
 
 
 def default_config_path() -> str:
     here = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(here)
     return os.path.join(project_root, "config.yaml")
-
-
-def set_api_keys_config_path(config_path: str) -> None:
-    global _CONFIG_PATH
-    _CONFIG_PATH = config_path
-
-
-def _load_api_keys_from_config() -> List[str]:
-    path = _CONFIG_PATH or default_config_path()
-    if not os.path.exists(path):
-        return []
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            cfg = yaml.safe_load(f)
-    except Exception:
-        return []
-
-    # Prefer a list of keys under 'api_keys'. Fallback to single string 'api_key'.
-    keys: List[str] = []
-    raw_keys = cfg.get("api_keys")
-    if isinstance(raw_keys, list):
-        for k in raw_keys:
-            if isinstance(k, str) and k.strip():
-                keys.append(k.strip())
-    if not keys:
-        single = cfg.get("api_key") or cfg.get("API_KEY")
-        if isinstance(single, str) and single.strip():
-            keys = [single.strip()]
-    return keys
-
-
-def get_api_keys() -> List[str]:
-    """Get API keys, ensuring they are loaded if not already.
-
-    This function is thread-safe and will load keys from config if needed.
-    """
-    global SERP_API_KEYS, _API_KEY_INDEX
-    with SERP_API_KEYS_LOCK:
-        if SERP_API_KEYS:
-            return SERP_API_KEYS
-        keys = _load_api_keys_from_config()
-        if not keys:
-            raise RuntimeError(
-                "No SerpApi API keys found. Add 'api_keys' (list) or 'api_key' to config.yaml."
-            )
-        SERP_API_KEYS = keys
-        _API_KEY_INDEX = 0
-        return SERP_API_KEYS
-
-
-def current_api_key() -> str:
-    """Get the current API key to use."""
-    keys = get_api_keys()
-    key = keys[_API_KEY_INDEX]
-    # If current key is disabled, advance until we find a non-disabled key
-    max_iterations = len(keys)
-    iterations = 0
-    while key in _DISABLED_API_KEYS and iterations < max_iterations:
-        advance_api_key()
-        keys = get_api_keys()
-        key = keys[_API_KEY_INDEX]
-        iterations += 1
-    return key
-
-
-def advance_api_key() -> None:
-    """Advance to the next API key, skipping keys that are in cooldown.
-
-    This function is thread-safe and acquires SERP_API_KEYS_LOCK internally.
-    """
-    global _API_KEY_INDEX
-    keys = get_api_keys()
-
-    with SERP_API_KEYS_LOCK:
-        max_iterations = len(keys)
-        iterations = 0
-
-        while iterations < max_iterations:
-            _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(keys)
-            iterations += 1
-
-            key = keys[_API_KEY_INDEX]
-            # Skip disabled keys
-            if key in _DISABLED_API_KEYS:
-                continue
-            # Check if this key is in cooldown
-            if key in _API_KEY_COOLDOWNS:
-                unlock_time, _ = _API_KEY_COOLDOWNS[key]
-                if datetime.now(timezone.utc) < unlock_time:
-                    # Key is still in cooldown, continue to next
-                    continue
-
-            # Found a key that's not disabled and not in cooldown (or cooldown expired)
-            return
-
-        # All keys are in cooldown, but advance anyway to avoid infinite loop
-        # The caller should handle the case where all keys are exhausted
-        _API_KEY_INDEX = (_API_KEY_INDEX + 1) % len(keys)
-
-
-def mark_api_key_cooldown(api_key: str) -> None:
-    """Mark an API key for cooldown after a 429 error.
-
-    If the key was already in cooldown, the duration is doubled.
-    Otherwise, sets initial cooldown duration.
-    This function is thread-safe and acquires SERP_API_KEYS_LOCK internally.
-    """
-    global _API_KEY_COOLDOWNS
-    now = datetime.now(timezone.utc)
-
-    with SERP_API_KEYS_LOCK:
-        if api_key in _API_KEY_COOLDOWNS:
-            # Key was already in cooldown - double the remaining duration
-            unlock_time, consecutive_count = _API_KEY_COOLDOWNS[api_key]
-            remaining = unlock_time - now
-            if remaining.total_seconds() > 0:
-                print(
-                    f"Key {api_key} is still in cooldown for {remaining.total_seconds()} seconds"
-                )
-            else:
-                # Cooldown expired but got another 429 - use exponential backoff
-                new_duration = _INITIAL_COOLDOWN_SECONDS * (2**consecutive_count)
-            consecutive_count += 1
-        else:
-            # First 429 for this key
-            new_duration = _INITIAL_COOLDOWN_SECONDS
-            consecutive_count = 1
-
-        unlock_time = now + timedelta(seconds=new_duration)
-        _API_KEY_COOLDOWNS[api_key] = (unlock_time, consecutive_count)
-
-
-def mark_api_key_disabled(api_key: str) -> None:
-    """Permanently disable an API key (e.g., account has run out of searches).
-
-    This function is thread-safe and acquires SERP_API_KEYS_LOCK internally.
-    """
-    global _DISABLED_API_KEYS
-    with SERP_API_KEYS_LOCK:
-        _DISABLED_API_KEYS.add(api_key)
-        print(
-            f"API key {api_key} permanently disabled: account has run out of searches"
-        )
 
 
 def meters_per_degree_lat() -> float:
