@@ -21,9 +21,9 @@ def test_compute_bounding_box_snaps_to_step_at_equator():
     assert math.isclose(max_lon, 0.012, abs_tol=1e-12)
 
 
-def test_compute_bounding_box_invalid_step_defaults_to_0_002():
+def test_compute_bounding_box_invalid_step_defaults_to_0_04():
     a = compute_bounding_box(0.0, 0.0, 1000, step_deg=0.0)
-    b = compute_bounding_box(0.0, 0.0, 1000, step_deg=0.002)
+    b = compute_bounding_box(0.0, 0.0, 1000, step_deg=0.04)
     assert all(math.isclose(x, y, abs_tol=1e-12) for x, y in zip(a, b))
 
 
