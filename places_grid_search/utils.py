@@ -483,7 +483,7 @@ def _upsert_place(
         types_str = ",".join([str(t) for t in types if isinstance(t, str)]) or None
 
     # Try insert, on conflict update name/types and contact/rating/detail fields
-    cur = conn.execute(
+    conn.execute(
         """
         INSERT INTO places (
             place_id, name, types, website, phone, rating, user_rating_count,
