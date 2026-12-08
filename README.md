@@ -12,10 +12,11 @@ before.
 ## Install
 
 ```bash
-pip install "places-grid-search @ git+https://github.com/Jonny1987/places_grid_search@v0.1.0"
+pip install "places-grid-search @ git+https://github.com/Jonny1987/places_grid_search"
 ```
 
-Python 3.11 or newer.
+Python 3.11 or newer. In a project's requirements, pin a commit so installs
+are repeatable: add `@<commit>` to the end of that address.
 
 ## Configuration
 
