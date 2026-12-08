@@ -15,9 +15,10 @@ from datetime import datetime, timezone
 
 
 def default_config_path() -> str:
-    here = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(here)
-    return os.path.join(project_root, "config.yaml")
+    # config.yaml in the directory the command is run from. The package is
+    # installed into site-packages, so a path next to this file would point
+    # inside the virtualenv, not at the project using it.
+    return os.path.join(os.getcwd(), "config.yaml")
 
 
 def meters_per_degree_lat() -> float:
@@ -82,13 +83,12 @@ def rectangle_from_center_radius(
 
 def default_db_path() -> str:
     # Allow the database location to be set via DB_PATH (e.g. a mounted volume
-    # on a hosted server); fall back to the repo-local file for local runs.
+    # on a hosted server); fall back to search_log.sqlite3 in the directory
+    # the command is run from.
     env_path = os.environ.get("DB_PATH")
     if env_path:
         return env_path
-    here = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(here)
-    return os.path.join(project_root, "search_log.sqlite3")
+    return os.path.join(os.getcwd(), "search_log.sqlite3")
 
 
 def coord_key(x: Any) -> str:
@@ -101,7 +101,7 @@ def coord_key(x: Any) -> str:
     return str(Decimal(str(x)).quantize(Decimal("0.000001")))
 
 
-def _ensure_search_log_tables(conn: sqlite3.Connection) -> None:
+def ensure_search_log_tables(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute(
         """
@@ -215,7 +215,7 @@ def log_nearby_search(
     path = db_path or default_db_path()
     fetched_at = datetime.now(timezone.utc).isoformat()
     with sqlite3.connect(path) as conn:
-        _ensure_search_log_tables(conn)
+        ensure_search_log_tables(conn)
         cur = conn.execute(
             """
             INSERT INTO nearby_searches (min_lat, min_lon, max_lat, max_lon, types, fetched_at)
@@ -246,7 +246,7 @@ def log_text_search(
     path = db_path or default_db_path()
     fetched_at = datetime.now(timezone.utc).isoformat()
     with sqlite3.connect(path) as conn:
-        _ensure_search_log_tables(conn)
+        ensure_search_log_tables(conn)
         cur = conn.execute(
             """
             INSERT INTO text_searches (min_lat, min_lon, max_lat, max_lon, query, fetched_at)
@@ -331,7 +331,7 @@ def save_nearby_search_places(
 ) -> None:
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
-        _ensure_search_log_tables(conn)
+        ensure_search_log_tables(conn)
         for item in places or []:
             if not isinstance(item, dict):
                 continue
@@ -375,7 +375,7 @@ def save_text_search_places(
 ) -> None:
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
-        _ensure_search_log_tables(conn)
+        ensure_search_log_tables(conn)
         for item in places or []:
             if not isinstance(item, dict):
                 continue
@@ -425,7 +425,7 @@ def find_existing_nearby_search(
 ) -> Optional[int]:
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
-        _ensure_search_log_tables(conn)
+        ensure_search_log_tables(conn)
         cur = conn.execute(
             """
             SELECT id FROM nearby_searches
@@ -449,7 +449,7 @@ def find_existing_text_search(
 ) -> Optional[int]:
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
-        _ensure_search_log_tables(conn)
+        ensure_search_log_tables(conn)
         cur = conn.execute(
             """
             SELECT id FROM text_searches
@@ -499,7 +499,7 @@ def get_places_for_nearby_search(
 ) -> List[Dict[str, Any]]:
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
-        _ensure_search_log_tables(conn)
+        ensure_search_log_tables(conn)
         cur = conn.execute(
             """
             SELECT p.place_id, p.name, p.types, p.website, p.phone, p.rating, p.user_rating_count, p.address, p.business_status, p.primary_type, p.google_maps_uri
@@ -517,7 +517,7 @@ def get_places_for_text_search(
 ) -> List[Dict[str, Any]]:
     path = db_path or default_db_path()
     with sqlite3.connect(path) as conn:
-        _ensure_search_log_tables(conn)
+        ensure_search_log_tables(conn)
         cur = conn.execute(
             """
             SELECT p.place_id, p.name, p.types, p.website, p.phone, p.rating, p.user_rating_count, p.address, p.business_status, p.primary_type, p.google_maps_uri
