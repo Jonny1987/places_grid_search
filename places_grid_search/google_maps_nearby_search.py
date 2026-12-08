@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Set
 
 import requests
 
-from google_place_review_finder.utils import (
+from places_grid_search.utils import (
     default_config_path,
     read_config,
     read_google_api_key,

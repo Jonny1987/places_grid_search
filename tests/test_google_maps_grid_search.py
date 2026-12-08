@@ -1,7 +1,7 @@
 from decimal import Decimal
 import math
 
-from google_place_review_finder.google_maps_grid_search import (
+from places_grid_search.google_maps_grid_search import (
     compute_bounding_box,
     generate_grid_cell_rectangles,
     subdivide_rectangle,

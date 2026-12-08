@@ -22,13 +22,13 @@ from tqdm import tqdm
 from typing import Any, Dict, List, Optional, Tuple
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 
-from google_place_review_finder.google_maps_nearby_search import (
+from places_grid_search.google_maps_nearby_search import (
     collect_local_results as nearby_collect,
 )
-from google_place_review_finder.google_maps_text_search import (
+from places_grid_search.google_maps_text_search import (
     collect_local_results as text_collect,
 )
-from google_place_review_finder.utils import (
+from places_grid_search.utils import (
     meters_per_degree_lat,
     meters_per_degree_lon_at_lat,
     default_config_path,

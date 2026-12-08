@@ -13,7 +13,7 @@ import math
 import sqlite3
 from datetime import datetime, timezone
 
-from google_place_review_finder.models import ReviewData
+from places_grid_search.models import ReviewData
 
 
 def default_config_path() -> str:

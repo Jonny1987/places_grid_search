@@ -1,7 +1,7 @@
 import math
 
-from google_place_review_finder.google_maps_nearby_search import circle_from_rectangle
-from google_place_review_finder.utils import (
+from places_grid_search.google_maps_nearby_search import circle_from_rectangle
+from places_grid_search.utils import (
     meters_per_degree_lat,
     meters_per_degree_lon_at_lat,
 )
