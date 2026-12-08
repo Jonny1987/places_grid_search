@@ -2,3 +2,7 @@
 config.yaml
 __pycache__/
 *.pyc
+.venv/
+dist/
+*.egg-info/
+.pytest_cache/

@@ -1,0 +1,26 @@
+[project]
+name = "places-grid-search"
+version = "0.1.0"
+description = "Find businesses in an area: a grid search over the Google Places API with a SQLite search cache"
+authors = [
+    {name = "Jonny1987"}
+]
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "requests (>=2.31.0,<3.0.0)",
+    "tqdm (>=4.66,<5.0)",
+    "pyyaml (>=6.0,<7.0)",
+]
+
+[project.scripts]
+places-grid-search = "places_grid_search.google_maps_grid_search:main"
+places-nearby-search = "places_grid_search.google_maps_nearby_search:main"
+places-text-search = "places_grid_search.google_maps_text_search:main"
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.4.2"
